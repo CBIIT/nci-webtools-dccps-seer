@@ -197,19 +197,17 @@ describe("Table: RecurRisk results (useColumnFilter + componentHeader)", () => {
     expect(screen.getByText("1\u201310 of 24")).toBeInTheDocument();
   });
 
-  it("filters a numeric column by the typed value", async () => {
-    const user = renderResults();
+  it("offers no filter control for columns without a select filter", () => {
+    renderResults();
 
-    await user.type(screen.getByLabelText("Filter Statistically cured fraction"), "0.73");
-
-    expect(screen.getByText("1\u201310 of 12")).toBeInTheDocument();
-    expect(bodyRows().every((row) => within(row).getAllByRole("cell")[2].textContent === "0.7340")).toBe(true);
+    expect(screen.queryByLabelText("Filter Statistically cured fraction")).not.toBeInTheDocument();
+    expect(screen.queryAllByPlaceholderText("Filter")).toHaveLength(0);
   });
 
-  it("shows an empty table and a zero range when no rows match", async () => {
-    const user = renderResults();
-
-    await user.type(screen.getByLabelText("Filter Statistically cured fraction"), "0.99");
+  it("shows an empty table and a zero range when there are no rows", () => {
+    render(
+      <Table data={[]} columns={columns} size="sm" useColumnFilter useSort usePagination />
+    );
 
     expect(screen.getByText("No data available")).toBeInTheDocument();
     expect(screen.getByText("0 of 0")).toBeInTheDocument();

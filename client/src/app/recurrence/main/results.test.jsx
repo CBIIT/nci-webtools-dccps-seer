@@ -118,13 +118,11 @@ describe("RecurRisk Results table", () => {
     expect(screen.getByText("1\u20132 of 2")).toBeInTheDocument();
   });
 
-  it("filters numeric columns by typed text", async () => {
-    const user = renderResults();
+  it("offers select filters only, with no text search on other columns", () => {
+    renderResults();
 
-    await user.type(screen.getByLabelText("Filter Statistically cured fraction"), "0.44");
-
-    expect(screen.getByText("1\u201310 of 12")).toBeInTheDocument();
-    expect(cell(0, "SEER historic stage LRD")).toBe("Regional");
+    expect(screen.queryByLabelText("Filter Statistically cured fraction")).not.toBeInTheDocument();
+    expect(screen.queryAllByPlaceholderText("Filter")).toHaveLength(0);
   });
 
   it("shows the default result columns and disables Save when there are no results", () => {
