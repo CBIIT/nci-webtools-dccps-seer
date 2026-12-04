@@ -18,7 +18,7 @@ export default function CureModelPlot({ data, title, subtitle, precision = 4 }) 
     const result = [];
 
     result.push({
-      name: "Input Survival (obs_surv)",
+      name: "Input Survival",
       x: observedData.map((r) => r.followup),
       y: observedData.map((r) => r.obs_surv * 100),
       mode: "markers",
@@ -34,7 +34,7 @@ export default function CureModelPlot({ data, title, subtitle, precision = 4 }) 
     });
 
     result.push({
-      name: "Fitted Mixture Cure Model (surv_curemodel)",
+      name: "Fitted Mixture Cure Model",
       x: fittedData.map((r) => r.followup),
       y: fittedData.map((r) => r.surv_curemodel * 100),
       mode: "lines",
@@ -49,8 +49,8 @@ export default function CureModelPlot({ data, title, subtitle, precision = 4 }) 
       ].join(""),
     });
 
-    result.push(makeLegendTrace("Input Survival (obs_surv)", "observed", OBSERVED_COLOR_INDEX, "markers"));
-    result.push(makeLegendTrace("Fitted Mixture Cure Model (surv_curemodel)", "fitted", FITTED_COLOR_INDEX, "lines"));
+    result.push(makeLegendTrace("Input Survival", "observed", OBSERVED_COLOR_INDEX, "markers"));
+    result.push(makeLegendTrace("Fitted Mixture Cure Model", "fitted", FITTED_COLOR_INDEX, "lines"));
 
     return result;
   })();
@@ -70,17 +70,21 @@ export default function CureModelPlot({ data, title, subtitle, precision = 4 }) 
       title: { text: "<b>Years Since Diagnosis</b>" },
       dtick: 1,
       range: [Math.max(0, minFollowup - 1), maxFollowup + 1],
+      automargin: true,
     },
     yaxis: {
-      title: { text: "<b>Net Cancer Survival (%)</b>" },
+      title: { text: "<b>Survival Proportion</b>" },
       showline: true,
       ticksuffix: "%",
       range: [0, 100],
     },
     legend: {
       orientation: "h",
-      y: -0.15,
+      yref: "container",
+      y: 0,
+      yanchor: "bottom",
     },
+    margin: { b: 80 },
     height: 700,
     autosize: true,
     annotations,

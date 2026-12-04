@@ -96,7 +96,7 @@ export default function RSensitivity({ data, params, seerData, stratumLabel, pre
           <Row className="mt-2">
             <Col>
               <Form.Text muted>
-                Stratum: {stratumLabel || "All"} | Distribution: {link ?? "N/A"} | Method: {methodLabel} | Model r ={" "}
+                Distribution: {link ?? "N/A"} | Method: {methodLabel} | Model r ={" "}
                 {modelR !== undefined && modelR !== null ? Number(modelR).toFixed(precision) : "N/A"}
               </Form.Text>
             </Col>
