@@ -1,0 +1,152 @@
+name: Client coverage
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+    branches: [master, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: Vitest coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      report-ready: ${{ steps.report.outcome == 'success' && steps.artifacts.outcome == 'success' }}
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Check for Vitest
+        id: suite
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const pkg = require('./package.json');
+          const configured = Boolean(pkg.devDependencies?.vitest || pkg.dependencies?.vitest);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `configured=${configured}\n`);
+          if (!configured) {
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              '## Client coverage\n\nSkipped: this branch does not yet contain the Vitest suite. Coverage runs on dev and will run here once the suite is merged.\n');
+          }
+          NODE
+
+      - name: Install client dependencies
+        if: steps.suite.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Run tests with coverage
+        id: tests
+        if: steps.suite.outputs.configured == 'true'
+        run: |
+          ./node_modules/.bin/vitest run --coverage.enabled \
+            --coverage.provider=v8 \
+            --coverage.include='src/**/*.{js,jsx,ts,tsx}' \
+            --coverage.exclude='src/**/*.d.ts' \
+            --coverage.reporter=text-summary \
+            --coverage.reporter=json-summary \
+            --coverage.reporter=html \
+            --coverage.reporter=lcov \
+            --coverage.reporter=cobertura \
+            --coverage.reportsDirectory=coverage \
+            --coverage.reportOnFailure
+
+      - name: Prepare Cobertura report for GitHub
+        id: report
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report = Path('coverage/cobertura-coverage.xml')
+          tree = ET.parse(report)
+          repository_root = Path.cwd().parent
+          # Vitest reports paths relative to client; GitHub needs repository paths.
+          for source in tree.findall('./sources/source'):
+              source.text = '.'
+          for entry in tree.findall('.//class'):
+              path = (Path.cwd() / entry.attrib['filename']).resolve()
+              entry.set('filename', path.relative_to(repository_root).as_posix())
+          tree.write(report, encoding='utf-8', xml_declaration=True)
+          PY
+
+      - name: Summarize coverage
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const report = 'coverage/coverage-summary.json';
+          const lines = ['## Client coverage', '', `Test result: **${process.env.TEST_OUTCOME}**`, ''];
+          if (fs.existsSync(report)) {
+            const { total } = JSON.parse(fs.readFileSync(report, 'utf8'));
+            for (const metric of ['statements', 'branches', 'functions', 'lines']) {
+              const { pct, covered, total: count } = total[metric];
+              lines.push(`- **${metric}:** ${pct}% (${covered}/${count})`);
+            }
+            lines.push('', 'Download the **client-coverage** artifact and open **index.html** for the per-file report.');
+          } else {
+            lines.push('No coverage report was generated. Check the test logs for errors.');
+            process.exitCode = 1;
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
+          NODE
+
+      - name: Upload coverage reports
+        id: artifacts
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: client-coverage
+          path: client/coverage/
+          if-no-files-found: error
+          retention-days: 14
+
+  upload-coverage:
+    name: Upload coverage to Code Quality
+    needs: coverage
+    if: >-
+      ${{ !cancelled() && needs.coverage.outputs.report-ready == 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      code-quality: write
+      pull-requests: read
+    steps:
+      - name: Download coverage report
+        uses: actions/download-artifact@v8
+        with:
+          name: client-coverage
+          path: coverage
+
+      - name: Upload coverage to GitHub Code Quality
+        uses: actions/upload-code-coverage@v1
+        with:
+          file: coverage/cobertura-coverage.xml
+          language: JavaScript
+          label: code-coverage/vitest-client
