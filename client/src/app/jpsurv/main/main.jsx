@@ -127,7 +127,7 @@ export default function AnalysisMain({ id }) {
         </div>
       )}
       {isLoadingResults && <Loading />}
-      {results && (
+      {params.id && results && (
         <>
           {!params.useCondModel && !params.useRelaxModel && (
             <ConditionalRecalcForm

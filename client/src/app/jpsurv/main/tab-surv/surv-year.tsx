@@ -60,7 +60,7 @@ export default function SurvivalVsYear({
   const calendarTrend = useWatch({ control, name: "calendarTrend" });
   const trendStart = useWatch({ control, name: "trendStart" });
   const trendEnd = useWatch({ control, name: "trendEnd" });
-  const statistic = seerData?.config["Session Options"]["Statistic"];
+  const statistic = seerData?.config?.["Session Options"]?.["Statistic"];
   const { firstYear } = params;
   const yearOptions = [...new Set(data.predicted.map((e: DataPoint) => e[params.year] as number))];
   const memoData = useMemo(

@@ -21,7 +21,7 @@ export default function Actuarial({ data, seerData, params, precision, stratumIn
     }, [data, seerData]),
   });
   const formState = useWatch({ control });
-  const statistic = seerData?.config["Session Options"]["Statistic"];
+  const statistic = seerData?.config?.["Session Options"]?.["Statistic"];
   const hasStrata = data["fit.list.by"]?.length > 0;
 
   const subStratumVars = useMemo(() => {

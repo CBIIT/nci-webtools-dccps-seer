@@ -85,7 +85,7 @@ export default function AnalysisMain({ id }) {
       <Status status={jobStatus} />
       {!jobStatus && <Description />}
       {isLoadingResults && <Loading />}
-      {results && (
+      {params.id && results && (
         <>
           <div className="shadow p-3 border rounded bg-white mb-3">
             <Controls
