@@ -1,12 +1,14 @@
 "use client";
 import { useMemo } from "react";
-import { Container, Row, Col, Form, Button, Alert } from "react-bootstrap";
-import { useForm } from "react-hook-form";
+import { Container, Row, Col, Form, Alert } from "react-bootstrap";
+import { useForm, useWatch } from "react-hook-form";
 import KYearPlot from "./plot";
-import KYearTable from "./table";
-import { downloadTableCansurv } from "@/services/xlsx";
+import { getValueToLabelMap } from "../controls";
+import { getKYearColumns } from "../table-columns";
+import DatasetTable from "@/components/dataset-table";
+import { getCansurvSettingsRows, getSubStratumRows } from "../download-settings";
 
-export default function KYear({ data, params, seerData, precision }) {
+export default function KYear({ data, params, seerData, precision, stratumIndex = 0, stratumValueToLabel = {} }) {
   const defaultValues = useMemo(() => {
     const stratum = data["fit.list.by"].length ? Object.keys(data["fit.list.by"][0]) : [];
     const subs = seerData.cohortVariables
@@ -15,49 +17,22 @@ export default function KYear({ data, params, seerData, precision }) {
         acc[e.name] = 0;
         return acc;
       }, {});
-    return { stratum: 0, k: 1, xAxisVar: Object.keys(subs)[0], ...subs };
+    return { k: 1, xAxisVar: Object.keys(subs)[0], ...subs };
   }, [data, seerData]);
 
-  const { register, watch } = useForm({ defaultValues });
-  const formState = watch();
+  const { register, control } = useForm({ defaultValues });
+  const formState = useWatch({ control });
+  const hasStrata = data["fit.list.by"]?.length > 0;
 
-  const stratumOptions = useMemo(
-    () =>
-      data["fit.list.by"]?.length
-        ? data["fit.list.by"].map((e, index) => ({
-            label: Object.entries(e)
-              .reduce(
-                (acc, [name, value]) => [
-                  ...acc,
-                  seerData.cohortVariables.filter((e) => e.name === name)[0].factors.filter((e) => e.value == value)[0]
-                    .label,
-                ],
-                []
-              )
-              .join(" / "),
-            value: index,
-          }))
-        : [],
-    [data, seerData.cohortVariables]
+  const valueToLabelMap = useMemo(
+    () => getValueToLabelMap(seerData.cohortVariables, stratumValueToLabel),
+    [seerData.cohortVariables, stratumValueToLabel]
   );
-  const valueToLabelMap = useMemo(() => {
-    const map = { stratum: {}, ...Object.fromEntries(seerData.cohortVariables.map((e) => [e.name, {}])) };
-    stratumOptions.forEach((option) => {
-      map["stratum"][option.value] = option.label;
-    });
-    seerData.cohortVariables.forEach((varObj) => {
-      varObj.factors.forEach((factor) => {
-        map[varObj.name][factor.value] = factor.label;
-      });
-    });
-    return map;
-  }, [stratumOptions, seerData.cohortVariables]);
 
   const kOptions = useMemo(() => {
-    const { stratum, ..._ } = formState;
-    const fit = data["fit.list"][stratum].data;
+    const fit = data["fit.list"][stratumIndex]?.data ?? [];
     return [...new Set(fit.map((e) => e.Interval))].map((e) => ({ label: e, value: e }));
-  }, [data, formState]);
+  }, [data, stratumIndex]);
 
   const xAxisOptions = useMemo(() => {
     const stratum = data["fit.list.by"].length ? Object.keys(data["fit.list.by"][0]) : [];
@@ -69,26 +44,36 @@ export default function KYear({ data, params, seerData, precision }) {
   const subStratumVars = useMemo(() => {
     const stratum = data["fit.list.by"].length ? Object.keys(data["fit.list.by"][0]) : [];
     return seerData.cohortVariables.filter((e) => ![...stratum, formState.xAxisVar].includes(e.name));
-  }, [data, formState.xAxisVar]);
+  }, [data, seerData.cohortVariables, formState.xAxisVar]);
 
   const memoData = useMemo(() => {
-    const { stratum, k, xAxisVar, [xAxisVar]: _, ...subStratum } = formState;
-    const fit = data["fit.list"][stratum].data;
+    const { k, xAxisVar, [xAxisVar]: _, ...subStratum } = formState;
+    const fit = data["fit.list"][stratumIndex]?.data ?? [];
     return fit
       .filter((e) => {
         return Object.entries(subStratum).every(([key, value]) => e[key] == value);
       })
       .filter((e) => e.Interval == k);
-  }, [data, formState]);
+  }, [data, formState, stratumIndex]);
 
   function getPlotSubtitle() {
-    const { stratum, k, xAxisVar, ...subs } = formState;
-    let subtitle = `${stratumOptions.length ? valueToLabelMap.stratum[stratum] + " / " : ""}`;
+    const { k, xAxisVar, ...subs } = formState;
+    let subtitle = `${hasStrata ? (valueToLabelMap.stratum[stratumIndex] ?? "") + " / " : ""}`;
     Object.entries(subs).forEach(
       ([key, value], i) =>
         (subtitle += `${valueToLabelMap[key][value]}${i < Object.keys(subs).length - 1 ? " / " : ""}`)
     );
     return `${subtitle} / K = ${k}`;
+  }
+
+  function getSettingsRows() {
+    const { k, xAxisVar, [xAxisVar]: _, ...subStratum } = formState;
+    const stratumLabel = hasStrata ? valueToLabelMap.stratum[stratumIndex] : "";
+    return getCansurvSettingsRows(params, seerData, stratumLabel, [
+      ["K Value", k],
+      ["X Axis Variable", xAxisOptions.find((o) => o.value === xAxisVar)?.label ?? xAxisVar],
+      ...getSubStratumRows(subStratum, seerData, valueToLabelMap),
+    ]);
   }
   return (
     <Container fluid>
@@ -101,22 +86,6 @@ export default function KYear({ data, params, seerData, precision }) {
         <>
           <Row className="border-bottom mb-3">
             <Col className="p-3">
-              {stratumOptions.length > 0 && (
-                <Row className="mb-3">
-                  <Col sm="auto">
-                    <Form.Group controlId="stratum">
-                      <Form.Label>Stratum</Form.Label>
-                      <Form.Select {...register("stratum", { valueAsNumber: true })}>
-                        {stratumOptions.map((e) => (
-                          <option key={e.label} value={e.value}>
-                            {e.label}
-                          </option>
-                        ))}
-                      </Form.Select>
-                    </Form.Group>
-                  </Col>
-                </Row>
-              )}
               <Row className="mb-3">
                 <Col sm="auto">
                   <Form.Group controlId="k">
@@ -175,23 +144,13 @@ export default function KYear({ data, params, seerData, precision }) {
               />
             </Col>
           </Row>
-          <Row className="justify-content-between align-items-center">
-            <Col sm="auto">Total Row Count: {memoData.length}</Col>
-            <Col sm="auto">
-              <Button
-                variant="link"
-                onClick={() =>
-                  downloadTableCansurv(memoData, Object.keys(memoData[0]), params, `kYear-${getPlotSubtitle()}`)
-                }>
-                Download Graph Dataset
-              </Button>
-            </Col>
-          </Row>
-          <Row>
-            <Col>
-              <KYearTable data={memoData} seerData={seerData} valueToLabelMap={valueToLabelMap} precision={precision} />
-            </Col>
-          </Row>
+          <DatasetTable
+            title={`Plot of ${formState.k}-Year Survival by Covariate`}
+            data={memoData}
+            columns={getKYearColumns({ seerData, valueToLabelMap, precision })}
+            filename={`kYear-${getPlotSubtitle()}`}
+            getSettingsRows={getSettingsRows}
+          />
         </>
       )}
     </Container>

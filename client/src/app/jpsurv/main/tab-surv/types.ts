@@ -1,5 +1,5 @@
 // Survival component type definitions
-import { DataPoint, Params, SeerData, TrendDataPoint } from "../types";
+import { DataPoint, Params, SeerData, Selection, TrendDataPoint } from "../types";
 
 export interface SurvYearPlotProps {
   data: DataPoint[];
@@ -14,29 +14,21 @@ export interface SurvYearPlotProps {
   precision: number;
 }
 
-export interface SurvYearTableProps {
-  data: DataPoint[];
-  params: Params;
-  observedHeader: string;
-  observedSeHeader: string;
-  predictedHeader: string;
-  predictedSeHeader: string;
-  isRecalcCond?: boolean;
-  precision: number;
-}
-
 export interface SurvivalVsYearProps {
   data: {
     fullpredicted: DataPoint[];
     predicted: DataPoint[];
+    jp?: number | number[];
   };
   seerData: SeerData;
   params: Params;
   cohortIndex: number;
   fitIndex: number;
+  cutpointIndex?: number;
   conditional?: DataPoint[];
   cluster?: number;
   precision: number;
+  selection: Selection;
 }
 
 export interface SurvFormData {

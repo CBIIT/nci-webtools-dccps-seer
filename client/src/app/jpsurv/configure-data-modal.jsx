@@ -7,6 +7,8 @@ import { useStore, defaultState } from "./store";
 import { parseCsvFile2 } from "@/services/file/file.service";
 import { renameKeys } from "@/services/utils";
 
+const columnHelper = createColumnHelper();
+
 export default function ConfigureDataModal() {
   const setState = useStore((state) => state.setState);
   const setUserCsv = useStore((state) => state.setUserCsv);
@@ -17,7 +19,6 @@ export default function ConfigureDataModal() {
   const form = useStore((state) => state.userCsv.form);
   const setConfigDataModal = (e) => setUserCsv({ openConfigDataModal: e });
   const handleClose = () => setConfigDataModal(false);
-  const columnHelper = createColumnHelper();
 
   const {
     register,
@@ -37,6 +38,7 @@ export default function ConfigureDataModal() {
     { label: "Number Alive", value: "Alive_at_Start" },
     { label: "Number Dead", value: "Died" },
     { label: "Number Lost", value: "Lost_to_Followup" },
+    { label: "Observed Survival Interval", value: "Observed_Survival_Interval" },
     { label: "Expected Survival Interval", value: "Expected_Survival_Interval" },
     { label: `${dataType} Int`, value: `${dataType.replace(" ", "_")}_Interval` },
     { label: `${dataType} Cum`, value: `${dataType.replace(" ", "_")}_Cum` },
@@ -128,7 +130,7 @@ export default function ConfigureDataModal() {
           )
         : [];
     }
-  }, [displayLines, parsedNoHead, parsedHead.data]);
+  }, [hasHeaders, displayLines, parsedNoHead, parsedHead.data]);
   const columns = useMemo(() => {
     if (hasHeaders) {
       return parsedHead.headers.map((col) =>
@@ -147,7 +149,7 @@ export default function ConfigureDataModal() {
           )
         : [];
     }
-  }, [tableData, parsedHead.headers]);
+  }, [hasHeaders, tableData, parsedHead.headers]);
 
   const table = useReactTable({
     data: tableData,

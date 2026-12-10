@@ -1,6 +1,6 @@
 "use client";
 import Script from "next/script";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { ErrorBoundary } from "next/dist/client/components/error-boundary";
 import Alert from "react-bootstrap/Alert";
 import Loading from "@/components/loading";
@@ -9,17 +9,26 @@ import Header from "@/components/header";
 import Footer from "@/components/footer";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
+import { FaHome } from "react-icons/fa";
 import "./styles/main.scss";
 
 export default function RootLayout({ children }) {
   const routes = [
-    // { title: "Home", path: "/", subRoutes: [] },
+    { title: "Home", path: "/", icon: <FaHome aria-hidden="true" />, subRoutes: [] },
     { title: "JPSurv", path: "/jpsurv", subRoutes: [] },
     { title: "CanSurv", path: "/cansurv", subRoutes: [] },
     { title: "RecurRisk", path: "/recurrence", subRoutes: [] },
-    { title: "Help", path: "/help", subRoutes: [] },
+    {
+      title: "Help",
+      path: "/help/jpsurv",
+      subRoutes: [
+        { title: "JPSurv", path: "/help/jpsurv" },
+        { title: "CanSurv", path: "/help/cansurv" },
+        { title: "RecurRisk", path: "/help/recurrence" },
+      ],
+    },
   ];
-  const queryClient = new QueryClient({});
+  const [queryClient] = useState(() => new QueryClient());
   const pathname = usePathname();
   const currentRoute = routes.find(
     (route) => route.path === pathname || route.subRoutes?.some((sub) => sub.path === pathname)

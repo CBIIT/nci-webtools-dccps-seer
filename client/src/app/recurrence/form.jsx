@@ -1,12 +1,17 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useRouter, usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useEffect, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import Form from "react-bootstrap/Form";
 import Button from "react-bootstrap/Button";
+import Accordion from "react-bootstrap/Accordion";
+import Badge from "react-bootstrap/Badge";
 import Spinner from "react-bootstrap/Spinner";
 import Alert from "react-bootstrap/Alert";
+import OverlayTrigger from "react-bootstrap/OverlayTrigger";
+import Tooltip from "react-bootstrap/Tooltip";
+import { FaCircleInfo } from "react-icons/fa6";
 import { useQuery, useMutation, useQueryClient, useIsMutating } from "@tanstack/react-query";
 import { v4 as uuidv4 } from "uuid";
 import { parseSeerStatDictionary, parseSeerStatFiles, parseCsvFile } from "@/services/file/file.service";
@@ -17,6 +22,20 @@ import { useStore, defaultParams } from "./store";
 
 const FileInput = dynamic(() => import("@/components/file-input"), { ssr: false });
 
+function getStrataOptions(headers) {
+  return (headers ?? [])
+    .filter((h) => h.factors?.length && !/^(page type|interval)$/i.test(String(h.label).trim()))
+    .map((h) => ({
+      name: h.name,
+      label: h.label,
+      options: h.factors.map((f) => ({
+        value: Number(f.value),
+        label: String(f.label).replace(/"/g, "").trim(),
+        checked: true,
+      })),
+    }));
+}
+
 export default function GroupDataForm({ id }) {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -26,7 +45,6 @@ export default function GroupDataForm({ id }) {
   const seerData = useStore((state) => state.seerData);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
-
 
   const {
     control,
@@ -46,6 +64,44 @@ export default function GroupDataForm({ id }) {
   const stageVariable = watch("stageVariable");
   const distantStageValue = watch("distantStageValue");
   const selectedHeader = seerData.seerStatDictionary?.find((h) => h.name === stageVariable);
+  const strataOptions = useWatch({ control, name: "strataOptions" }) ?? [];
+
+  // RecurRisk needs the distant-stage rows, so that level can never be excluded
+  function isLockedOption(variable, option) {
+    return (
+      variable.name === stageVariable &&
+      distantStageValue !== "" &&
+      distantStageValue != null &&
+      Number(option.value) === Number(distantStageValue)
+    );
+  }
+
+  function isCheckedOption(variable, option) {
+    return isLockedOption(variable, option) || !!option.checked;
+  }
+
+  function getStrataStatus(variable) {
+    const total = variable.options.length;
+    const checkedCount = variable.options.filter((o) => isCheckedOption(variable, o)).length;
+    const unlockedCheckedCount = variable.options.filter((o) => !isLockedOption(variable, o) && o.checked).length;
+    const isValid = unlockedCheckedCount > 0;
+    const message =
+      variable.name === stageVariable
+        ? "Select at least one level other than the distant stage."
+        : "Select at least one level.";
+    return { total, checkedCount, isValid, message };
+  }
+
+  function setStrataChecked(vIndex, oIndex, checked) {
+    setValue(`strataOptions.${vIndex}.options.${oIndex}.checked`, checked);
+  }
+
+  function setAllStrataChecked(vIndex, checked) {
+    setValue(
+      `strataOptions.${vIndex}.options`,
+      strataOptions[vIndex].options.map((o) => ({ ...o, checked }))
+    );
+  }
 
   const isMutatingSubmit = useIsMutating({ mutationKey: ["submitRecurrence"] });
   const isMutatingImport = useIsMutating({ mutationKey: ["importRecurrence"] });
@@ -80,7 +136,10 @@ export default function GroupDataForm({ id }) {
   useEffect(() => {
     if (session && !getValues("id")) {
       setState({ seerData: session.seerData });
-      reset({ ...session.params });
+      reset({
+        ...session.params,
+        strataOptions: session.params?.strataOptions ?? getStrataOptions(session.seerData?.seerStatDictionary),
+      });
     }
   }, [session]);
 
@@ -89,11 +148,6 @@ export default function GroupDataForm({ id }) {
     const { unsubscribe } = watch((values) => setState({ params: values }));
     return () => unsubscribe();
   }, [watch, setState]);
-
-  // Reset distantStageValue when stageVariable changes
-  useEffect(() => {
-    setValue("distantStageValue", "");
-  }, [stageVariable]);
 
   async function handleSeerStatDataFilesChange(e) {
     const files = Array.from(e.target.files || []);
@@ -111,17 +165,20 @@ export default function GroupDataForm({ id }) {
     try {
       const { headers, config } = await parseSeerStatDictionary(dictionaryFile);
       const { data } = await parseSeerStatFiles(dictionaryFile, dataFile);
-      const followUpYears = Math.min(25, getMaxFollowUpYears(config));
+      const sessionOptions = config["Session Options"];
+      const followUpYears = getMaxFollowUpYears(sessionOptions);
 
       setState({
         seerData: {
           ...useStore.getState().seerData,
           seerStatDictionary: headers,
           seerStatData: data,
+          sessionOptions,
           seerStatDataFileNames: [dictionaryFile.name, dataFile.name],
         },
       });
       setValue("followUpYears", followUpYears);
+      setValue("strataOptions", getStrataOptions(headers));
       setValue("stageVariable", "");
       setValue("distantStageValue", "");
     } catch (err) {
@@ -156,8 +213,7 @@ export default function GroupDataForm({ id }) {
     }
   }
 
-  function getMaxFollowUpYears(config) {
-    const sessionOptions = config["Session Options"];
+  function getMaxFollowUpYears(sessionOptions) {
     const numberOfIntervals = +sessionOptions?.NumberOfIntervals || 30;
     const monthsPerInterval = +sessionOptions?.MonthsPerInterval || 12;
     return Math.ceil((monthsPerInterval * numberOfIntervals) / 12);
@@ -172,9 +228,22 @@ export default function GroupDataForm({ id }) {
   }
 
   async function submitCalculation(formData) {
+    const strata = formData.strataOptions ?? [];
+    if (strata.some((v) => !getStrataStatus(v).isValid)) {
+      setError("Select at least one level for each strata variable.");
+      return;
+    }
+    const strataFilters = Object.fromEntries(
+      strata
+        .map((v) => [v, v.options.filter((o) => isCheckedOption(v, o))])
+        .filter(([v, selected]) => selected.length < v.options.length)
+        .map(([v, selected]) => [v.name, selected.map((o) => Number(o.value))])
+    );
+
     const id = uuidv4();
     const params = {
       ...formData,
+      strataFilters,
       id,
       distantStageValue: Number(formData.distantStageValue),
       adjustmentFactorR: Number(formData.adjustmentFactorR),
@@ -285,11 +354,15 @@ export default function GroupDataForm({ id }) {
                 )}
               </Form.Group>
 
-              {(hasSeerStatData || hasCanSurvData) && seerData.seerStatDataFileNames && (
+              {(hasSeerStatData || hasCanSurvData) && (
                 <div className="mb-3">
-                  <small className="text-muted">
-                    <b>SEER*Stat:</b> {seerData.seerStatDataFileNames.join(", ")}
-                  </small>
+                  {seerData.seerStatDataFileNames && (
+                    <div>
+                      <small className="text-muted">
+                        <b>SEER*Stat:</b> {seerData.seerStatDataFileNames.join(", ")}
+                      </small>
+                    </div>
+                  )}
                   {seerData.canSurvDataFileName && (
                     <div>
                       <small className="text-muted">
@@ -297,6 +370,9 @@ export default function GroupDataForm({ id }) {
                       </small>
                     </div>
                   )}
+                  <Button className="p-0" variant="link" onClick={() => setState({ openReviewDataModal: true })}>
+                    Review Data
+                  </Button>
                 </div>
               )}
 
@@ -330,6 +406,8 @@ export default function GroupDataForm({ id }) {
                         setValue("canSurvDataFile", asFileList([cansurvFile]));
                         await handleSeerStatDataFilesChange({ target: { files: [dicFile, txtFile] } });
                         await handleCanSurvDataFileChange({ target: { files: [cansurvFile] } });
+                        setValue("stageVariable", "SEER_historic_stage_LRD");
+                        setValue("distantStageValue", 2);
                       } catch (err) {
                         console.error("Error loading example files:", err);
                       }
@@ -359,7 +437,12 @@ export default function GroupDataForm({ id }) {
             <Form.Group className="mb-4" controlId="stageVariable">
               <Form.Label className="required fw-bold">Stage Variable</Form.Label>
               <Form.Select
-                {...register("stageVariable", { required: "This field is required." })}
+                {...register("stageVariable", {
+                  required: "This field is required.",
+                  // Reset distant stage value only when the user changes the stage variable
+                  onChange: () => setValue("distantStageValue", ""),
+                })}
+                value={stageVariable ?? ""}
                 isInvalid={!!errors.stageVariable}>
                 <option value="" hidden>
                   No stage variable selected
@@ -379,6 +462,7 @@ export default function GroupDataForm({ id }) {
               <Form.Label className="required fw-bold">Distant Stage Value</Form.Label>
               <Form.Select
                 {...register("distantStageValue", { required: "This field is required." })}
+                value={distantStageValue ?? ""}
                 isInvalid={!!errors.distantStageValue}>
                 {!distantStageValue && (
                   <option value="" hidden>
@@ -395,7 +479,21 @@ export default function GroupDataForm({ id }) {
             </Form.Group>
 
             <Form.Group className="mb-4" controlId="adjustmentFactorR">
-              <Form.Label className="required fw-bold">Adjustment Factor r</Form.Label>
+              <Form.Label className="required fw-bold">
+                Adjustment Factor r{" "}
+                <OverlayTrigger
+                  placement="top"
+                  overlay={
+                    <Tooltip id="adjustmentFactorR-tooltip">
+                      This factor is used to adjust the registry-based survival curves for sensitivity analysis. Click
+                      the up and down arrows to change the value or type in any value. The default value is 1.
+                    </Tooltip>
+                  }>
+                  <span>
+                    <FaCircleInfo />
+                  </span>
+                </OverlayTrigger>
+              </Form.Label>
               <Form.Control
                 {...register("adjustmentFactorR", {
                   required: "This field is required.",
@@ -414,18 +512,76 @@ export default function GroupDataForm({ id }) {
 
             <Form.Group className="mb-4" controlId="followUpYears">
               <Form.Label className="required fw-bold">Years of Follow-up</Form.Label>
-              <Form.Control
-                {...register("followUpYears", {
-                  required: "This field is required.",
-                  valueAsNumber: true,
-                  min: { value: 1, message: "Please enter a value equal to or greater than 1." },
-                })}
-                type="number"
-                min="1"
-                isInvalid={!!errors.followUpYears}
-              />
+              <Form.Select
+                {...register("followUpYears", { required: "This field is required." })}
+                isInvalid={!!errors.followUpYears}>
+                {Array(getMaxFollowUpYears(seerData.sessionOptions))
+                  .fill()
+                  .map((_, i) => (
+                    <option key={i} value={i + 1}>
+                      {i + 1}
+                    </option>
+                  ))}
+              </Form.Select>
               <Form.Control.Feedback type="invalid">{errors.followUpYears?.message}</Form.Control.Feedback>
             </Form.Group>
+          </fieldset>
+        )}
+
+        {hasSeerStatData && strataOptions.length > 0 && (
+          <fieldset className="fieldset border rounded my-4 pt-4 px-3">
+            <legend className="legend fw-bold">Strata</legend>
+            <Form.Text as="p" className="text-muted">
+              Select the levels of each variable to include in the analysis.
+            </Form.Text>
+            <Accordion alwaysOpen className="mb-4">
+              {strataOptions.map((variable, vIndex) => {
+                const { total, checkedCount, isValid, message } = getStrataStatus(variable);
+                return (
+                  <Accordion.Item key={variable.name} eventKey={variable.name}>
+                    <Accordion.Header>
+                      <span className="me-2">{variable.label}</span>
+                      <Badge bg={!isValid ? "danger" : checkedCount === total ? "secondary" : "primary"}>
+                        {!isValid ? "Invalid" : checkedCount === total ? "All" : `${checkedCount} of ${total}`}
+                      </Badge>
+                    </Accordion.Header>
+                    <Accordion.Body>
+                      <div className="d-flex gap-3 mb-2">
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="p-0"
+                          onClick={() => setAllStrataChecked(vIndex, true)}>
+                          Select all
+                        </Button>
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="p-0"
+                          onClick={() => setAllStrataChecked(vIndex, false)}>
+                          Clear
+                        </Button>
+                      </div>
+                      {variable.options.map((option, oIndex) => {
+                        const locked = isLockedOption(variable, option);
+                        return (
+                          <Form.Check
+                            key={option.value}
+                            id={`strata-${variable.name}-${option.value}`}
+                            type="checkbox"
+                            label={`${option.value} - ${option.label}${locked ? " (required)" : ""}`}
+                            checked={isCheckedOption(variable, option)}
+                            disabled={locked}
+                            onChange={(e) => setStrataChecked(vIndex, oIndex, e.target.checked)}
+                          />
+                        );
+                      })}
+                      {!isValid && <Form.Text className="text-danger">{message}</Form.Text>}
+                    </Accordion.Body>
+                  </Accordion.Item>
+                );
+              })}
+            </Accordion>
           </fieldset>
         )}
 

@@ -11,6 +11,16 @@ export const colors = [
   "#17becf", // blue-teal
 ];
 
+// Convert a "#rrggbb" hex color to an "rgba(r, g, b, alpha)" string, for use
+// as a translucent fill (e.g. a shaded confidence band) in Plotly traces.
+export function hexToRgba(hex, alpha) {
+  const bigint = parseInt(hex.replace("#", ""), 16);
+  const r = (bigint >> 16) & 255;
+  const g = (bigint >> 8) & 255;
+  const b = bigint & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function makeLineTrace(name = "", group, index, xArray, yArray, statistic, precision = 2, fontSize = 14) {
   return {
     name,
@@ -86,7 +96,9 @@ export function makeLegendTrace(name, group, index, mode = "lines+markers", dash
 
 export function makeLayout(range, title, subtitle, xTitle, yTitle, fontSize = 14) {
   return {
-    title: { text: `<b>${title}</b>`, subtitle: { text: subtitle } },
+    title: {
+      text: `<b>${title}</b>${subtitle ? `<br><span style="font-size:${fontSize}px">${subtitle}</span>` : ""}`,
+    },
     hovermode: "closest",
     font: {
       size: fontSize,
@@ -100,13 +112,13 @@ export function makeLayout(range, title, subtitle, xTitle, yTitle, fontSize = 14
       // xanchor: 'center',
     },
     xaxis: {
-      title: `<b>${xTitle}</b>`,
+      title: { text: `<b>${xTitle}</b>` },
       range: range,
       autorange: true,
       dtick: 1,
     },
     yaxis: {
-      title: `<b>${yTitle}</b>`,
+      title: { text: `<b>${yTitle}</b>` },
       showline: true,
       // tickformat: ".2f",
       ticksuffix: "%",

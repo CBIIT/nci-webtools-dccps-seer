@@ -9,6 +9,14 @@ calculateCanSurv <- function(inputFolder, outputFolder) {
     data <- read_json(file.path(inputFolder, "data.json"), simplifyDataFrame = T)
     data <- bind_rows(data$seerStatData)
 
+    # restrict analysis to user-selected factor values per categorical/stratum variable
+    for (name in names(params$byFactors)) {
+        values <- unlist(params$byFactors[[name]])
+        if (name %in% colnames(data) && length(values)) {
+            data <- data[data[[name]] %in% values, , drop = FALSE]
+        }
+    }
+
     manifest <- tryCatch(
         {
             results <- CanSurv(data,
@@ -45,24 +53,35 @@ calculateCanSurv <- function(inputFolder, outputFolder) {
 
 parseFitList <- function(fit.list) {
     lapply(fit.list, function(data) {
+        converged <- isTRUE(data$fitlist$converged)
         list(
             fitlist = list(
-                fit = parseMleObject(data$fitlist$fit),
+                fit = if (converged) parseMleObject(data$fitlist$fit) else NULL,
                 converged = data$fitlist$converged,
+                message = data$fitlist$message,
                 init.estimates = data$fitlist$init.estimates,
                 init.loglike = data$fitlist$init.loglike,
-                estimates = data$fitlist$estimates %>% as.data.frame() %>% tibble::rownames_to_column(var = "parameter"),
-                loglike = as.numeric(logLik(data$fitlist$loglike)),
+                estimates = if (converged) {
+                    data$fitlist$estimates %>%
+                        as.data.frame() %>%
+                        tibble::rownames_to_column(var = "parameter")
+                } else {
+                    NULL
+                },
+                loglike = if (converged) as.numeric(logLik(data$fitlist$loglike)) else NULL,
                 vcov = data$fitlist$vcov
             ),
             obj = data$obj,
             data = data$data,
-            profileLL = getProfileLoglike(data, lower = 0, upper = 1, step = 0.1)
+            profileLL = if (converged) getProfileLoglike(data, lower = 0, upper = 1, step = 0.1) else NULL
         )
     })
 }
 
 parseMleObject <- function(mleObj) {
+    if (!isS4(mleObj) || !methods::is(mleObj, "mle")) {
+        return(NULL)
+    }
     list(
         call = as.character(mleObj@call),
         coef = coef(mleObj),

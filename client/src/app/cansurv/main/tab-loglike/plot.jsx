@@ -1,5 +1,5 @@
 "use client";
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { Container, Row, Col, Button, Form } from "react-bootstrap";
 import { makeMarkerTrace, makeAnnotation } from "@/components/plots/utils";
 import Plot from "@/components/plots/survival";
@@ -29,13 +29,13 @@ export default function LoglikePlot({ data, title, subtitle, xTitle, yTitle, pre
       family: "Inter, sans-serif",
     },
     xaxis: {
-      title: `<b>${xTitle}</b>`,
+      title: { text: `<b>${xTitle}</b>` },
       range: [-0.05, 1.05],
       dtick: 0.1,
       zeroline: false,
     },
     yaxis: {
-      title: `<b>${yTitle}</b>`,
+      title: { text: `<b>${yTitle}</b>` },
       showline: true,
       // autorange: true,
       // dtick: 10,
@@ -46,7 +46,7 @@ export default function LoglikePlot({ data, title, subtitle, xTitle, yTitle, pre
     autosize: true,
   };
 
-  const layoutMemo = useMemo(() => ({ ...layout, annotations }), [layout, annotations]);
+  const plotLayout = { ...layout, annotations };
 
   async function addAnnotation() {
     const xMid = Math.max(...data.map((e) => e.Interval)) / 2;
@@ -78,7 +78,7 @@ export default function LoglikePlot({ data, title, subtitle, xTitle, yTitle, pre
           </Form.Group>
         </Col>
       </Row>
-      <Plot data={traces} layout={layoutMemo} removeAnnotation={removeAnnotation} />
+      <Plot data={traces} layout={plotLayout} removeAnnotation={removeAnnotation} />
     </Container>
   );
 }
