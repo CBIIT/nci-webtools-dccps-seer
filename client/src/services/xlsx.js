@@ -1,10 +1,39 @@
 import { utils, writeFile } from "@e965/xlsx";
 
-export function downloadAll(modelData, coefData, seerData, params, filename) {
+function getCohortLabel(params, cohortIndex) {
+  return (
+    params.cohortCombos?.[cohortIndex]
+      ?.map((c, i) => params.cohorts[i].options.find((o) => o.value == c)?.label)
+      .join(" + ") ?? `Cohort ${cohortIndex}`
+  );
+}
+
+export function downloadAll(modelData, coefData, seerData, params, filename, manifest) {
   const wb = utils.book_new();
-  const combinedData = modelData.flat().reduce((acc, fit) => [...acc, ...fit.fullpredicted], []);
-  const dataWs = utils.json_to_sheet(combinedData);
-  utils.book_append_sheet(wb, dataWs, "Data");
+
+  // align valid manifest entries with modelData (same filter as fetchAll)
+  const validManifest = manifest?.filter((e) => e?.model);
+  const isFinalModel = (cohortIndex, modelIndex) => validManifest?.[cohortIndex]?.final_model_index === modelIndex;
+
+  const indexRows = modelData.flatMap((models, cohortIndex) =>
+    models.map((fit, modelIndex) => ({
+      Sheet: isFinalModel(cohortIndex, modelIndex)
+        ? `${cohortIndex}-${modelIndex} (final selected model)`
+        : `${cohortIndex}-${modelIndex}`,
+      Cohort: getCohortLabel(params, cohortIndex),
+      Joinpoints: modelIndex,
+    }))
+  );
+  const indexWs = utils.json_to_sheet(indexRows);
+  utils.book_append_sheet(wb, indexWs, "Index");
+
+  modelData.forEach((models, cohortIndex) => {
+    models.forEach((fit, modelIndex) => {
+      const dataWs = utils.json_to_sheet(fit.fullpredicted);
+      const suffix = isFinalModel(cohortIndex, modelIndex) ? " (final selected model)" : "";
+      utils.book_append_sheet(wb, dataWs, `Data ${cohortIndex}-${modelIndex}${suffix}`);
+    });
+  });
 
   coefData.forEach((modelEstimates, cohortIndex) => {
     modelEstimates.forEach((me, modelIndex) => {
@@ -14,42 +43,6 @@ export function downloadAll(modelData, coefData, seerData, params, filename) {
   });
 
   const settingsWs = settingsSheet(params);
-  utils.book_append_sheet(wb, settingsWs, "Settings");
-  writeFile(wb, `${filename}.xlsx`);
-}
-
-export function downloadTable(data, headers, seerData, params, filename) {
-  const wb = utils.book_new();
-  const table = data.map((row) =>
-    headers.reduce((acc, key) => {
-      if (row.hasOwnProperty(key)) {
-        acc[key] = row[key];
-      }
-      return acc;
-    }, {})
-  );
-  const dataWs = utils.json_to_sheet(table);
-  utils.book_append_sheet(wb, dataWs, "Data");
-
-  const settingsWs = settingsSheet(params);
-  utils.book_append_sheet(wb, settingsWs, "Settings");
-  writeFile(wb, `${filename}.xlsx`);
-}
-
-export function downloadTableCansurv(data, headers, params, filename) {
-  const wb = utils.book_new();
-  const table = data.map((row) =>
-    headers.reduce((acc, key) => {
-      if (row.hasOwnProperty(key)) {
-        acc[key] = Array.isArray(row[key]) ? row[key].join(", ") : row[key];
-      }
-      return acc;
-    }, {})
-  );
-  const dataWs = utils.json_to_sheet(table);
-  utils.book_append_sheet(wb, dataWs, "Data");
-
-  const settingsWs = utils.json_to_sheet(parseParams(params));
   utils.book_append_sheet(wb, settingsWs, "Settings");
   writeFile(wb, `${filename}.xlsx`);
 }
@@ -99,36 +92,40 @@ function settingsSheet(params) {
   return utils.aoa_to_sheet(transposedData);
 }
 
-export function downloadGroupResults(results, params, filename) {
+function parameterSheet(parameterRows) {
+  return utils.aoa_to_sheet([["Parameter", "Value"], ...parameterRows.map(([label, value]) => [label, value ?? ""])]);
+}
+
+function formatExportValue(value) {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.join(", ");
+  // Keep rounded display text numeric so Excel can sort/compute with it
+  if (typeof value === "string" && /^-?\d+(\.\d+)?$/.test(value.trim())) return Number(value);
+  return value;
+}
+
+export function downloadGroupResults(results, parameterRows, filename) {
   const wb = utils.book_new();
-
-  const parameterRows = [
-    { Parameter: "Stage Variable", Value: params.stageVariable ?? "" },
-    { Parameter: "Distant Stage Value", Value: params.distantStageValue ?? "" },
-    { Parameter: "Adjustment Factor r", Value: params.adjustmentFactorR ?? "" },
-    { Parameter: "Years of Follow-up", Value: params.followUpYears ?? "" },
-  ];
-  const paramsWs = utils.json_to_sheet(parameterRows);
-  utils.book_append_sheet(wb, paramsWs, "Parameters");
-
-  const resultsWs = utils.json_to_sheet(results);
-  utils.book_append_sheet(wb, resultsWs, "Results");
-
+  utils.book_append_sheet(wb, utils.json_to_sheet(results), "Data");
+  utils.book_append_sheet(wb, parameterSheet(parameterRows), "Settings");
   writeFile(wb, `${filename}.xlsx`);
 }
 
-function parseParams(params) {
-  return [
-    Object.fromEntries(
-      Object.entries(params).map(([key, value]) => {
-        if (typeof value === "string") {
-          return [key, value];
-        } else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
-          return [key, value.join(", ")];
-        } else {
-          return [key, JSON.stringify(value)];
-        }
-      })
-    ),
-  ];
+/**
+ * @param {object[]} rows
+ * @param {{ label: string, getValue: (row: object) => any, format?: (value: any) => any }[]} columns
+ * @param {[string, any][]} settingsRows
+ * @param {string} filename
+ */
+export function downloadDataset(rows, columns, settingsRows, filename) {
+  const wb = utils.book_new();
+  const table = rows.map((row) =>
+    columns.map(({ getValue, format }) => {
+      const value = getValue(row);
+      return formatExportValue(format ? format(value) : value);
+    })
+  );
+  utils.book_append_sheet(wb, utils.aoa_to_sheet([columns.map((c) => c.label), ...table]), "Data");
+  utils.book_append_sheet(wb, parameterSheet(settingsRows), "Settings");
+  writeFile(wb, `${filename}.xlsx`);
 }

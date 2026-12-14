@@ -1,16 +1,17 @@
 "use client";
 import { useMemo, useEffect } from "react";
 import { Container, Row, Col, Form, Button, Spinner } from "react-bootstrap";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import SelectHookForm from "@/components/selectHookForm";
-import { useQueryClient, useIsFetching } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useIsFetching, skipToken } from "@tanstack/react-query";
 import { calculateTrends } from "@/services/queries";
 import DeathYearPlot from "./death-year-plot";
-import DeathYearTable from "./death-year-table";
 import TrendTable from "../tab-surv/surv-trend-table";
-import { downloadTable } from "@/services/xlsx";
+import DatasetTable from "@/components/dataset-table";
 import { useStore } from "../../store";
-import { getCohortLabel } from "../cohort-select";
+import { getCohortLabel, getJoinpointLabel } from "../cohort-select";
+import { getJpsurvSettingsRows } from "../download-settings";
+import { getDeathYearColumns } from "../table-columns";
 import { TrendQueryData, DataPoint, TrendDataPoint } from "../types";
 import { DeathVsYearProps, DeathFormData } from "./types";
 
@@ -22,12 +23,15 @@ export default function DeathVsYear({
   fitIndex,
   conditional,
   precision,
+  selection,
 }: DeathVsYearProps) {
   const setState = useStore((state) => state.setState);
+  const conditionalIntervals = useStore((state) => state.conditionalIntervals);
   const deathTrendQueryKey = useStore((state) => state.deathTrendQueryKey).slice(0, 2);
   const queryClient = useQueryClient();
   const isFetching = useIsFetching({ queryKey: ["deathTrend"] });
-  const trendQueryData = queryClient.getQueryData(deathTrendQueryKey);
+  // read-only cache subscription; fetching happens in getTrends
+  const { data: trendQueryData } = useQuery({ queryKey: deathTrendQueryKey, queryFn: skipToken });
   const intervalOptions = useMemo(
     () => [...new Set((conditional || data.fullpredicted).map((e: DataPoint) => e.Interval))],
     [conditional, data.fullpredicted]
@@ -36,15 +40,14 @@ export default function DeathVsYear({
   const {
     control,
     register,
-    watch,
     setValue,
     handleSubmit,
     formState: { errors },
   } = useForm<DeathFormData>({
     defaultValues: { intervalsD: [defaultInterval], jpTrend: false, useRange: false, trendRange: [] },
   });
-  const intervalsD = watch("intervalsD");
-  const jpTrend = watch("jpTrend");
+  const intervalsD = useWatch({ control, name: "intervalsD" });
+  const jpTrend = useWatch({ control, name: "jpTrend" });
   const observedHeader = params?.observed.includes("Relative")
     ? "Relative_Survival_Interval"
     : "CauseSpecific_Survival_Interval";
@@ -60,15 +63,14 @@ export default function DeathVsYear({
     }));
   }, [data, conditional, intervalsD, observedHeader, predictedHeader]);
 
-  const deathTrend = useMemo(
-    () =>
-      (trendQueryData as TrendQueryData)?.data?.jpTrend
-        ? (trendQueryData as TrendQueryData).data.jpTrend[fitIndex].deathTrend
-            .reduce((acc: TrendDataPoint[], ar: TrendDataPoint[]) => [...acc, ...ar], [])
-            .filter((e: TrendDataPoint) => intervalsD.includes(e.interval))
-        : [],
-    [trendQueryData, intervalsD, fitIndex]
-  );
+  const deathTrend = useMemo(() => {
+    const deathTrendByFit = (trendQueryData as TrendQueryData)?.data?.jpTrend?.[fitIndex]?.deathTrend;
+    return Array.isArray(deathTrendByFit)
+      ? deathTrendByFit
+          .reduce((acc: TrendDataPoint[], ar: TrendDataPoint[]) => [...acc, ...ar], [])
+          .filter((e: TrendDataPoint) => intervalsD.includes(e.interval))
+      : [];
+  }, [trendQueryData, intervalsD, fitIndex]);
 
   // disable trends for conditional recalculation
   useEffect(() => {
@@ -76,12 +78,34 @@ export default function DeathVsYear({
   }, [conditional, jpTrend, setValue]);
   // auto select interval on conditional recalculation switch
   useEffect(() => {
-    if (!intervalsD.every((interval) => intervalOptions.includes(interval)))
-      setValue("intervalsD", [...intervalsD, defaultInterval]);
+    const validIntervals = intervalsD.filter((interval) => intervalOptions.includes(interval));
+    if (validIntervals.length !== intervalsD.length)
+      setValue("intervalsD", validIntervals.length ? validIntervals : [defaultInterval]);
   }, [conditional, defaultInterval, intervalOptions, intervalsD, setValue]);
   useEffect(() => {
     setState({ deathTrendQueryKey: ["deathTrend", cohortIndex] });
   }, [setState, cohortIndex]);
+
+  const columns = getDeathYearColumns({
+    params,
+    observedHeader,
+    observedSeHeader,
+    predictedHeader,
+    predictedSeHeader,
+    precision,
+  });
+
+  function getSettingsRows() {
+    return getJpsurvSettingsRows(
+      params,
+      seerData,
+      { main: selection, conditionalIntervals: conditional ? conditionalIntervals : null },
+      [
+        ["Years Since Diagnosis", intervalsD.join(", ")],
+        ["Trend Measures: Between Joinpoints", jpTrend ? "Yes" : "No"],
+      ]
+    );
+  }
 
   async function getTrends(form: DeathFormData): Promise<void> {
     try {
@@ -135,7 +159,7 @@ export default function DeathVsYear({
                     label="Between Joinpoints"
                     aria-label="Between Joinpoints"
                     type="checkbox"
-                    disabled={!!conditional}
+                    disabled={!!conditional || !!isFetching}
                   />
                 </Form.Group>
               </Col>
@@ -157,6 +181,9 @@ export default function DeathVsYear({
       <Row>
         <Col>
           {jpTrend && deathTrend.length > 0 && <TrendTable data={deathTrend} params={params} precision={precision} />}
+          {jpTrend && (trendQueryData as TrendQueryData)?.data?.jpTrend && deathTrend.length === 0 && (
+            <div className="text-danger">Trend measures unavailable</div>
+          )}
         </Col>
       </Row>
       <Row>
@@ -166,7 +193,7 @@ export default function DeathVsYear({
             trendData={deathTrend}
             params={params}
             title={`${conditional ? "Conditional " : ""}` + "Annual Probability of Dying of Cancer by Diagnosis Year"}
-            subtitle={`Joinpoint ${fitIndex} - ${getCohortLabel(params, cohortIndex)}`}
+            subtitle={`${getJoinpointLabel(params, fitIndex, data.jp)} - ${getCohortLabel(params, cohortIndex)}`}
             xTitle={"Year of Diagnosis"}
             yTitle={`Annual Probability of Cancer Death (%)`}
             observedHeader={observedHeader}
@@ -175,45 +202,13 @@ export default function DeathVsYear({
           />
         </Col>
       </Row>
-      <Row className="justify-content-between align-items-center">
-        <Col sm="auto">Total Row Count: {memoData.length}</Col>
-        <Col sm="auto">
-          <Button
-            variant="link"
-            onClick={() =>
-              downloadTable(
-                memoData,
-                [
-                  ...params.cohortVars,
-                  params.year,
-                  "Interval",
-                  observedHeader,
-                  observedSeHeader,
-                  predictedHeader,
-                  predictedSeHeader,
-                ],
-                seerData,
-                params,
-                `deathByYear - Model ${fitIndex} - ${cohortIndex}`
-              )
-            }>
-            Download Graph Dataset
-          </Button>
-        </Col>
-      </Row>
-      <Row>
-        <Col>
-          <DeathYearTable
-            data={memoData}
-            params={params}
-            observedHeader={observedHeader}
-            observedSeHeader={observedSeHeader}
-            predictedHeader={predictedHeader}
-            predictedSeHeader={predictedSeHeader}
-            precision={precision}
-          />
-        </Col>
-      </Row>
+      <DatasetTable
+        title={`${conditional ? "Conditional " : ""}Annual Probability of Dying of Cancer by Diagnosis Year`}
+        data={memoData}
+        columns={columns}
+        filename={`deathByYear - Model ${fitIndex} - ${cohortIndex}`}
+        getSettingsRows={getSettingsRows}
+      />
     </Container>
   );
 }

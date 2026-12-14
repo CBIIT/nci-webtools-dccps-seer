@@ -8,8 +8,11 @@ import { Container, Row, Col } from "react-bootstrap";
 export default function Header({ routes = [] }) {
   const [search, setSearch] = useState("");
 
-  const newSearch = () =>
-    window.open("https://www.google.com/search?q=site:https://jpsurv.cancer.gov/ " + search, "_blank");
+  const newSearch = () => {
+    const query = `site:${window.location.host} ${search}`;
+    const searchParams = new URLSearchParams({ q: query });
+    window.open(`https://www.google.com/search?${searchParams}`, "_blank");
+  };
 
   function handleKey(e) {
     if (e.key === "Enter") {
@@ -27,7 +30,7 @@ export default function Header({ routes = [] }) {
         <Row>
           <Col xl="9" md="8" sm="12">
             <a rel="noopener noreferrer" href="https://cancercontrol.cancer.gov/">
-              <Image src={'/assets/dccps-logo.svg'} alt="JPSurv Logo" className="mw-100 jpsurv-logo" width={700} height={65} unoptimized />
+              <Image src={'/assets/dccps-logo.svg'} alt="JPSurv Logo" className="mw-100 jpsurv-logo" width={700} height={65} priority unoptimized />
             </a>
           </Col>
           <Col xl="3" md="4" sm="9" xs="9">

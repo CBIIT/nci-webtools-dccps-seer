@@ -1,16 +1,17 @@
 "use client";
 import { useMemo, useEffect } from "react";
 import { Container, Row, Col, Form, Button, Spinner } from "react-bootstrap";
-import { useForm } from "react-hook-form";
-import { useQueryClient, useIsFetching } from "@tanstack/react-query";
+import { useForm, useWatch } from "react-hook-form";
+import { useQuery, useQueryClient, useIsFetching, skipToken } from "@tanstack/react-query";
 import { calculateTrends } from "@/services/queries";
 import SelectHookForm from "@/components/selectHookForm";
 import SurvYearPlot from "./surv-year-plot";
-import SurvYearTable from "./surv-year-table";
 import TrendTable from "./surv-trend-table";
-import { downloadTable } from "@/services/xlsx";
+import DatasetTable from "@/components/dataset-table";
 import { useStore } from "../../store";
-import { getCohortLabel } from "../cohort-select";
+import { getCohortLabel, getJoinpointLabel } from "../cohort-select";
+import { getJpsurvSettingsRows } from "../download-settings";
+import { getSurvYearColumns } from "../table-columns";
 import { TrendQueryData, DataPoint, TrendDataPoint } from "../types";
 import { SurvivalVsYearProps, SurvFormData } from "./types";
 
@@ -20,11 +21,14 @@ export default function SurvivalVsYear({
   params,
   cohortIndex,
   fitIndex,
+  cutpointIndex,
   conditional,
   cluster,
   precision,
+  selection,
 }: SurvivalVsYearProps) {
   const setState = useStore((state) => state.setState);
+  const conditionalIntervals = useStore((state) => state.conditionalIntervals);
   const survTrendQueryKey = useStore((state) => state.survTrendQueryKey);
   const queryClient = useQueryClient();
   const isFetching = useIsFetching({ queryKey: ["trend"] });
@@ -38,7 +42,6 @@ export default function SurvivalVsYear({
   const {
     control,
     register,
-    watch,
     setValue,
     handleSubmit,
     formState: { errors },
@@ -52,12 +55,12 @@ export default function SurvivalVsYear({
     },
   });
 
-  const intervals = watch("intervals");
-  const jpTrend = watch("jpTrend");
-  const calendarTrend = watch("calendarTrend");
-  const trendStart = watch("trendStart");
-  const trendEnd = watch("trendEnd");
-  const statistic = seerData?.config["Session Options"]["Statistic"];
+  const intervals = useWatch({ control, name: "intervals" });
+  const jpTrend = useWatch({ control, name: "jpTrend" });
+  const calendarTrend = useWatch({ control, name: "calendarTrend" });
+  const trendStart = useWatch({ control, name: "trendStart" });
+  const trendEnd = useWatch({ control, name: "trendEnd" });
+  const statistic = seerData?.config?.["Session Options"]?.["Statistic"];
   const { firstYear } = params;
   const yearOptions = [...new Set(data.predicted.map((e: DataPoint) => e[params.year] as number))];
   const memoData = useMemo(
@@ -65,33 +68,32 @@ export default function SurvivalVsYear({
     [data, conditional, intervals]
   );
 
-  const trendQueryData = queryClient.getQueryData(survTrendQueryKey);
-  const survTrend = useMemo(
-    () =>
-      (trendQueryData as TrendQueryData)?.data?.jpTrend
-        ? (trendQueryData as TrendQueryData).data.jpTrend[fitIndex].survTrend
-            .reduce((acc: TrendDataPoint[], ar: TrendDataPoint[]) => [...acc, ...ar], [])
-            .filter((e: TrendDataPoint) => intervals.includes(e.interval))
-        : [],
-    [trendQueryData, intervals, fitIndex]
-  );
+  // read-only cache subscription; fetching happens in getTrends
+  const { data: trendQueryData } = useQuery({ queryKey: survTrendQueryKey, queryFn: skipToken });
+  const survTrend = useMemo(() => {
+    const survTrendByFit = (trendQueryData as TrendQueryData)?.data?.jpTrend?.[fitIndex]?.survTrend;
+    return Array.isArray(survTrendByFit)
+      ? survTrendByFit
+          .reduce((acc: TrendDataPoint[], ar: TrendDataPoint[]) => [...acc, ...ar], [])
+          .filter((e: TrendDataPoint) => intervals.includes(e.interval))
+      : [];
+  }, [trendQueryData, intervals, fitIndex]);
 
   const calTrend = useMemo(() => {
-    if (!(trendQueryData as TrendQueryData)?.data?.calendarTrend) return [];
+    const calendarTrend = (trendQueryData as TrendQueryData)?.data?.calendarTrend as any;
+    if (!calendarTrend) return [];
 
-    const calendarTrend = (trendQueryData as TrendQueryData).data.calendarTrend as any;
-    let trendArray: TrendDataPoint[][];
+    // relax model trends are indexed by cutpoint (1-based cutpoint_index), not the joinpoint fit
+    const trendArray: TrendDataPoint[][] | undefined = params.useRelaxModel
+      ? calendarTrend[cluster!]?.[(cutpointIndex ?? 1) - 1]
+      : calendarTrend[fitIndex];
 
-    if (params.useRelaxModel) {
-      trendArray = calendarTrend[cluster!][fitIndex] as TrendDataPoint[][];
-    } else {
-      trendArray = calendarTrend[fitIndex] as TrendDataPoint[][];
-    }
+    if (!Array.isArray(trendArray) || trendArray.length === 0) return [];
 
     return trendArray
       .reduce((acc: TrendDataPoint[], ar: TrendDataPoint[]) => [...acc, ...ar], [])
       .filter((e: TrendDataPoint) => intervals.includes(e.interval));
-  }, [trendQueryData, intervals, fitIndex, cluster, params.useRelaxModel]);
+  }, [trendQueryData, intervals, fitIndex, cutpointIndex, cluster, params.useRelaxModel]);
 
   const observedHeader = isRecalcCond ? "observed" : params?.observed;
   const observedSeHeader = isRecalcCond
@@ -109,12 +111,39 @@ export default function SurvivalVsYear({
   }, [conditional, jpTrend, calendarTrend, setValue]);
   // auto select interval on conditional recalculation switch
   useEffect(() => {
-    if (!intervals.every((interval) => intervalOptions.includes(interval)))
-      setValue("intervals", [...intervals, defaultInterval]);
+    const validIntervals = intervals.filter((interval) => intervalOptions.includes(interval));
+    if (validIntervals.length !== intervals.length)
+      setValue("intervals", validIntervals.length ? validIntervals : [defaultInterval]);
   }, [conditional, defaultInterval, intervalOptions, intervals, setValue]);
   useEffect(() => {
     setState({ survTrendQueryKey: ["trend", cohortIndex, trendStart, trendEnd] });
   }, [setState, jpTrend, calendarTrend, trendStart, trendEnd, cohortIndex]);
+
+  const columns = getSurvYearColumns({
+    params,
+    observedHeader,
+    observedSeHeader,
+    predictedHeader,
+    predictedSeHeader,
+    isRecalcCond,
+    precision,
+  });
+
+  function getSettingsRows() {
+    return getJpsurvSettingsRows(
+      params,
+      seerData,
+      { main: selection, conditionalIntervals: isRecalcCond ? conditionalIntervals : null },
+      [
+        ["Years Since Diagnosis", intervals.join(", ")],
+        ["Trend Measures: Between Joinpoints", jpTrend ? "Yes" : "No"],
+        ["Trend Measures: Between Calendar Years of Diagnosis", calendarTrend ? "Yes" : "No"],
+        ...(calendarTrend
+          ? [["Trend Calendar Years", `${+trendStart + firstYear} - ${+trendEnd + firstYear}`]]
+          : []),
+      ]
+    );
+  }
 
   async function getTrends(form: SurvFormData): Promise<void> {
     try {
@@ -176,7 +205,7 @@ export default function SurvivalVsYear({
                         label="Between Joinpoints"
                         aria-label="Between Joinpoints"
                         type="checkbox"
-                        disabled={!!conditional}
+                        disabled={!!conditional || !!isFetching}
                       />
                     </Form.Group>
                   </Col>
@@ -188,7 +217,7 @@ export default function SurvivalVsYear({
                         label="Between Calendar Years of Diagnosis"
                         aria-label="Between Calendar Years of Diagnosis"
                         type="checkbox"
-                        disabled={!!conditional}
+                        disabled={!!conditional || !!isFetching}
                       />
                     </Form.Group>
                   </Col>
@@ -200,7 +229,7 @@ export default function SurvivalVsYear({
                           valueAsNumber: true,
                           required: calendarTrend ? "Required" : false,
                         })}
-                        disabled={!calendarTrend}
+                        disabled={!calendarTrend || !!isFetching}
                         isInvalid={!!errors?.trendStart}>
                         {yearOptions.map((year) => (
                           <option key={year} value={+year}>
@@ -223,7 +252,7 @@ export default function SurvivalVsYear({
                             value > form.trendStart ||
                             `'To' Must be greater than ${+form.trendStart + firstYear}`,
                         })}
-                        disabled={!calendarTrend}
+                        disabled={!calendarTrend || !!isFetching}
                         isInvalid={!!errors?.trendEnd}>
                         {yearOptions.map((year) => (
                           <option key={year} value={+year}>
@@ -263,6 +292,9 @@ export default function SurvivalVsYear({
               </small>
             </div>
           )}
+          {jpTrend && (trendQueryData as TrendQueryData)?.data?.jpTrend && survTrend.length === 0 && (
+            <div className="text-danger">Trend measures unavailable</div>
+          )}
         </Col>
       </Row>
       <Row>
@@ -273,6 +305,9 @@ export default function SurvivalVsYear({
               <TrendTable data={calTrend} params={params} precision={precision} />
             </div>
           )}
+          {calendarTrend && (trendQueryData as TrendQueryData)?.data?.calendarTrend && calTrend.length === 0 && (
+            <div className="mt-3 text-danger">Trend measures unavailable</div>
+          )}
         </Col>
       </Row>
       <Row>
@@ -282,7 +317,7 @@ export default function SurvivalVsYear({
             trendData={survTrend}
             params={params}
             title={`${conditional ? "Conditional " : ""}${statistic} by Diagnosis Year`}
-            subtitle={`Joinpoint ${fitIndex} - ${getCohortLabel(params, cohortIndex)}`}
+            subtitle={`${getJoinpointLabel(params, fitIndex, data.jp)} - ${getCohortLabel(params, cohortIndex)}`}
             xTitle={"Year of Diagnosis"}
             yTitle={`${isRecalcCond ? "Conditional " : ""}${statistic}`}
             observedHeader={observedHeader}
@@ -291,46 +326,13 @@ export default function SurvivalVsYear({
           />
         </Col>
       </Row>
-      <Row className="justify-content-between align-items-center">
-        <Col sm="auto">Total Row Count: {memoData.length}</Col>
-        <Col sm="auto">
-          <Button
-            variant="link"
-            onClick={() =>
-              downloadTable(
-                memoData,
-                [
-                  ...params.cohortVars,
-                  params.year,
-                  "Interval",
-                  observedHeader,
-                  observedSeHeader,
-                  predictedHeader,
-                  predictedSeHeader,
-                ],
-                seerData,
-                params,
-                `survByYear - Model ${fitIndex} - ${cohortIndex}`
-              )
-            }>
-            Download Graph Dataset
-          </Button>
-        </Col>
-      </Row>
-      <Row>
-        <Col>
-          <SurvYearTable
-            data={memoData}
-            params={params}
-            observedHeader={observedHeader}
-            observedSeHeader={observedSeHeader}
-            predictedHeader={predictedHeader}
-            predictedSeHeader={predictedSeHeader}
-            isRecalcCond={isRecalcCond}
-            precision={precision}
-          />
-        </Col>
-      </Row>
+      <DatasetTable
+        title={`${conditional ? "Conditional " : ""}${statistic} by Diagnosis Year`}
+        data={memoData}
+        columns={columns}
+        filename={`survByYear - Model ${fitIndex} - ${cohortIndex}`}
+        getSettingsRows={getSettingsRows}
+      />
     </Container>
   );
 }

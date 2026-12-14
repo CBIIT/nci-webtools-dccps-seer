@@ -1,13 +1,12 @@
-import path from "path";
 import r from "r-wrapper";
-import { readJson, writeJson } from "../services/utils.js";
+import { assertValidId, readJson, resolveWithin, writeJson } from "../services/utils.js";
 import { sendNotification } from "../services/notifications.js";
 
 export async function cansurv(params, logger, env) {
-  const id = params.id;
-  const inputFolder = path.resolve(env.INPUT_FOLDER, id);
-  const outputFolder = path.resolve(env.OUTPUT_FOLDER, id);
-  const statusFilePath = path.resolve(outputFolder, "status.json");
+  const id = assertValidId(params.id);
+  const inputFolder = resolveWithin(env.INPUT_FOLDER, id);
+  const outputFolder = resolveWithin(env.OUTPUT_FOLDER, id);
+  const statusFilePath = resolveWithin(outputFolder, "status.json");
   const prevStatus = await readJson(statusFilePath);
   const submittedAt = new Date(prevStatus.submittedAt).toDateString();
 
@@ -20,18 +19,22 @@ export async function cansurv(params, logger, env) {
     await writeJson(statusFilePath, { ...prevStatus, status: "COMPLETED", done: new Date() });
     if (params.sendNotification) {
       logger.info(`Sending results email`);
-      await sendNotification(
-        params.email,
-        `CanSurv - ${params.jobName} - ${submittedAt} EST`,
-        "templates/user-success-email.html",
-        {
-          appName: "CanSurv",
-          submittedAt,
-          resultsUrl: `${env.APP_BASE_URL}/cansurv?id=${id}`,
-          emailAdmin: env.EMAIL_ADMIN,
-          jobName: params.jobName,
-        }
-      );
+      try {
+        await sendNotification(
+          params.email,
+          `CanSurv - ${params.jobName} - ${submittedAt} EST`,
+          "templates/user-success-email.html",
+          {
+            appName: "CanSurv",
+            submittedAt,
+            resultsUrl: `${env.APP_BASE_URL}/cansurv?id=${id}`,
+            emailAdmin: env.EMAIL_ADMIN,
+            jobName: params.jobName,
+          }
+        );
+      } catch (notificationError) {
+        logger.error(notificationError);
+      }
     }
   } catch (error) {
     logger.error(error);

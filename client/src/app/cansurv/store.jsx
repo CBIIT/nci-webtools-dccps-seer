@@ -1,5 +1,13 @@
 import { create } from "zustand";
 
+export const DISTRIBUTION_OPTIONS = [
+  { label: "Lognormal", value: "lnorm" },
+  { label: "Loglogistic", value: "llogis" },
+  { label: "Weibull", value: "weibull" },
+  { label: "Gompertz", value: "gompertz" },
+  { label: "Semi-Parametric", value: "semi-parametric" },
+];
+
 export const defaultForm = {
   id: "",
   worker: "cansurv",
@@ -17,7 +25,6 @@ export const defaultForm = {
   sigma: [],
   continuous: [],
   by: [],
-  categorical: [],
   time: "",
   alive: "",
   died: "",
@@ -30,9 +37,12 @@ export const defaultForm = {
   email: "",
 };
 
+// id is the job the selection belongs to; a different id starts from defaults
+export const defaultMain = { id: null, stratumIndex: 0, precision: 2 };
+
 export const defaultState = {
   params: defaultForm,
-  main: { cohortIndex: null, cutpointIndex: null, cluster: null, fitIndex: 0, precision: 2 },
+  main: defaultMain,
   results: {},
   seerData: {},
 
@@ -47,6 +57,7 @@ export const defaultState = {
   openSidebar: true,
   useConditional: false,
   conditional: null,
+  openReviewDataModal: false,
 };
 
 export const useStore = create((set) => ({
@@ -55,5 +66,6 @@ export const useStore = create((set) => ({
   setState: (update) => set((state) => ({ ...state, ...update })),
   setUserCsv: (update) => set((state) => ({ userCsv: { ...state.userCsv, ...update } })),
   resetStore: () => set(() => defaultState),
-  resetMain: () => set((state) => ({ ...state, main: defaultState.main })),
+  setMain: (id, update) =>
+    set((state) => ({ main: { ...(state.main.id === id ? state.main : defaultMain), ...update, id } })),
 }));

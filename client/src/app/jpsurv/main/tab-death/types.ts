@@ -1,5 +1,5 @@
 // Death component type definitions
-import { DataPoint, Params, SeerData, TrendDataPoint } from "../types";
+import { DataPoint, Params, SeerData, Selection, TrendDataPoint } from "../types";
 
 export interface DeathYearPlotProps {
   data: DataPoint[];
@@ -14,20 +14,11 @@ export interface DeathYearPlotProps {
   precision: number;
 }
 
-export interface DeathYearTableProps {
-  data: DataPoint[];
-  params: Params;
-  observedHeader: string;
-  observedSeHeader: string;
-  predictedHeader: string;
-  predictedSeHeader: string;
-  precision: number;
-}
-
 export interface DeathVsYearProps {
   data: {
     fullpredicted: DataPoint[];
     predicted?: DataPoint[];
+    jp?: number | number[];
   };
   seerData: SeerData;
   params: Params;
@@ -35,6 +26,7 @@ export interface DeathVsYearProps {
   fitIndex: number;
   conditional?: DataPoint[];
   precision: number;
+  selection: Selection;
 }
 
 export interface DeathFormData {

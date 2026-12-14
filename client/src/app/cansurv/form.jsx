@@ -6,16 +6,18 @@ import { useForm, useFieldArray } from "react-hook-form";
 import Form from "react-bootstrap/Form";
 import Button from "react-bootstrap/Button";
 import Spinner from "react-bootstrap/Spinner";
+import OverlayTrigger from "react-bootstrap/OverlayTrigger";
+import Popover from "react-bootstrap/Popover";
+import { VscSettingsGear } from "react-icons/vsc";
 import { useQuery, useMutation, useQueryClient, useIsMutating } from "@tanstack/react-query";
 import { v4 as uuidv4 } from "uuid";
-import { useStore, defaultForm } from "./store";
-import { parseSeerStatDictionary, parseSeerStatFiles } from "@/services/file/file.service";
+import { useStore, defaultForm, DISTRIBUTION_OPTIONS } from "./store";
+import { buildSeerData } from "@/services/file/file.service";
 import { asFileList } from "@/components/file-input";
 import { fetchSession, submit, importWorkspace } from "@/services/queries";
+import ModelFormula from "./model-formula";
 
-const FileInput = dynamic(() => import("@/components/file-input"), {
-  ssr: false,
-});
+const FileInput = dynamic(() => import("@/components/file-input"), { ssr: false });
 
 export default function AnalysisForm({ id }) {
   const queryClient = useQueryClient();
@@ -46,6 +48,8 @@ export default function AnalysisForm({ id }) {
   const inputType = watch("inputType");
   const inputFile = watch("inputFile");
   const sendNotification = watch("sendNotification");
+  const estCure = watch("est_cure");
+  const distribution = watch("distribution");
   const isMutatingSubmit = useIsMutating({ mutationKey: ["submitCansurv"] });
   const isMutatingImport = useIsMutating({ mutationKey: ["importCansurv"] });
   const isSubmitting = isMutatingSubmit || isMutatingImport;
@@ -69,7 +73,17 @@ export default function AnalysisForm({ id }) {
     (cohortVariables) => {
       // add dynamic fields for cohort variables
       setValue("covariates", []);
-      cohortVariables.forEach(({ label, name }) => append({ label, name, type: { categorical: true } }));
+      cohortVariables.forEach(({ label, name, factors }) =>
+        append(
+          {
+            label,
+            name,
+            type: { by: false, mu: false, sigma: false, cure: false },
+            options: (factors ?? []).map((f) => ({ ...f, checked: true })),
+          },
+          { shouldFocus: false }
+        )
+      );
     },
     [setValue, append]
   );
@@ -94,47 +108,38 @@ export default function AnalysisForm({ id }) {
         const dictionaryFile = files.find((file) => /.dic$/i.test(file.name));
         const dataFile = files.find((file) => /(.txt|.csv|.tsv)$/i.test(file.name));
 
-        if (inputType === "seer" && dictionaryFile && dataFile) {
+        if (inputType === "seer") {
+          if (!dictionaryFile || !dataFile) {
+            // invalid seer file selection - clear any previously parsed data
+            if (Object.keys(useStore.getState().seerData).length) setState({ seerData: {} });
+            return;
+          }
+          // skip re-parsing if the same files are already loaded
+          const currentSeerData = useStore.getState().seerData;
+          if (
+            currentSeerData?.dictionaryFile === dictionaryFile.name &&
+            currentSeerData?.dataFile === dataFile.name &&
+            currentSeerData?.cohortVariables
+          ) {
+            return;
+          }
           try {
-            if (dictionaryFile && dataFile) {
-              // parse SEER*Stat files to extract dictionary headers and data
-              const { headers, config } = await parseSeerStatDictionary(dictionaryFile);
-              const { data } = await parseSeerStatFiles(dictionaryFile, dataFile);
-              // get cohort variables by filtering unknown labels
-              const exclude = ["Page type", "Interval", /^year/gi];
-              const cohortVariables = headers
-                .filter(
-                  (e) =>
-                    e.factors.length &&
-                    !exclude.some((item) => (item instanceof RegExp ? item.test(e.label) : item === e.label))
-                )
-                .map((e) => ({
-                  ...e,
-                  factors: e.factors.map((f) => ({ ...f, label: f.label.replace(/"/gi, "").trim() })),
-                }));
-
-              const seer = {
-                dictionaryFile: dictionaryFile.name,
-                dataFile: dataFile.name,
-                seerStatDictionary: headers,
-                seerStatData: data,
-                cohortVariables,
-                config,
-              };
-
-              setState({ seerData: seer });
-            } else {
-              throw new Error("Invalid SEER*STAT files selected.");
-            }
+            const seerData = await buildSeerData(inputFile, ["Page type", "Interval"]);
+            setState({ seerData });
+            populatecovariates(seerData.cohortVariables);
+            setSeerVariables(seerData.seerStatDictionary);
           } catch (e) {
             console.error(e);
+            setState({ seerData: {} });
           }
         } else if (inputType == "csv") {
           setUserCsv({ userData: dataFile, openConfigDataModal: true });
+        } else {
+          setState({ seerData: {} });
         }
       }
     },
-    [setState, setUserCsv]
+    [setState, setUserCsv, populatecovariates, setSeerVariables]
   );
 
   // load previous params if available
@@ -146,17 +151,10 @@ export default function AnalysisForm({ id }) {
       reset({ ...session.params, inputFile: asFileList(session.params.inputFile) });
     }
   }, [session, setState, getValues, reset, populatecovariates, setSeerVariables]);
-  // parse seerdata after data upload
+  // parse seerdata after data upload (or clear it if the file selection becomes invalid)
   useEffect(() => {
-    if (inputFile && !seerData?.cohortVariables) handleLoadData(inputType, inputFile);
+    if (inputType == "seer" && inputFile && !seerData?.cohortVariables) handleLoadData(inputType, inputFile);
   }, [inputType, inputFile, seerData, handleLoadData]);
-  // populate form after seerdata is parsed
-  useEffect(() => {
-    if (Object.keys(seerData).length && fields.length == 0) {
-      populatecovariates(seerData.cohortVariables);
-      setSeerVariables(seerData.seerStatDictionary);
-    }
-  }, [seerData, fields, populatecovariates, setSeerVariables]);
 
   // sync form state to store on every change
   useEffect(() => {
@@ -182,15 +180,12 @@ export default function AnalysisForm({ id }) {
     const { checked } = e.target;
     setValue(key, checked);
 
-    // only check categorical if all other options are unchecked
-    const fieldIndex = key.split(".")[1];
-    const covariateTypes = getValues(`covariates.${fieldIndex}.type`);
-    const { continuous, by, mu, sigma, cure } = covariateTypes;
-
-    if (!continuous && !by && !mu && !sigma && !cure) {
-      setValue(`covariates.${fieldIndex}.type.categorical`, true);
-    } else {
-      setValue(`covariates.${fieldIndex}.type.categorical`, false);
+    const [, fieldIndex, , field] = key.split(".");
+    // mu, sigma, and cure are unavailable for stratum variables
+    if (field === "by" && checked) {
+      setValue(`covariates.${fieldIndex}.type.mu`, false);
+      setValue(`covariates.${fieldIndex}.type.sigma`, false);
+      setValue(`covariates.${fieldIndex}.type.cure`, false);
     }
   }
 
@@ -205,25 +200,37 @@ export default function AnalysisForm({ id }) {
   async function submitCalculation(formData) {
     const id = uuidv4();
     const getVariableOptions = (covariates) => {
-      let options = { cure: [], mu: [], sigma: [], continuous: [], by: [], categorical: [] };
+      const options = { cure: [], mu: [], sigma: [], continuous: [], by: [] };
       covariates.forEach((v) =>
-        Object.entries(v.type).forEach(([option, bool]) => {
-          if (bool) options[option].push(v.name);
+        ["by", "mu", "sigma", "cure"].forEach((option) => {
+          if (v.type?.[option]) options[option].push(v.name);
         })
       );
       return options;
     };
     const variableOptions = getVariableOptions(formData.covariates);
+
+    // selected factor values per categorical/stratum variable; R filters rows to these (none checked => all)
+    const byFactors = Object.fromEntries(
+      formData.covariates
+        .filter((v) => (v.options ?? []).length)
+        .map((v) => {
+          const selected = v.options.filter((o) => o.checked);
+          return [v.name, (selected.length ? selected : v.options).map((o) => o.value)];
+        })
+    );
+
     const params = {
       ...formData,
       ...variableOptions,
+      byFactors,
       id,
       files: {
         dictionaryFile: seerData?.dictionaryFile,
         dataFile: seerData.dataFile,
         headers: seerData.seerStatDictionary.map((e) => e.name),
       },
-      inputFile: Array.from(inputFile).map((file) => file.name),
+      inputFile: Array.from(inputFile).map((file) => (typeof file === "string" ? file : file.name)),
     };
 
     await submitForm.mutateAsync({ params, data: seerData });
@@ -306,18 +313,24 @@ export default function AnalysisForm({ id }) {
             isInvalid={errors?.inputFile}
             onChange={() => {
               trigger("inputFile");
-              // reset("cohorts");
               setState({ seerData: {} });
+              const { est_cure, distribution, maxit, reltol, n_restart_conv, seed } = defaultForm;
+              reset((values) => ({ ...values, est_cure, distribution, maxit, reltol, n_restart_conv, seed }));
             }}
-            disabled={!!Object.keys(seerData).length}
+            disabled={!!id}
           />
           <Form.Text className="text-danger">{errors?.inputFile?.message}</Form.Text>
         </Form.Group>
         {Object.keys(seerData).length > 0 && (
           <div>
-            <b>Data Type: </b>
-            {seerData.config["Session Options"]["Statistic"]} in{" "}
-            {seerData.config["Session Options"]["RatesDisplayedAs"]}
+            <div>
+              <b>Data Type: </b>
+              {seerData.config["Session Options"]["Statistic"]} in{" "}
+              {seerData.config["Session Options"]["RatesDisplayedAs"]}
+            </div>
+            <Button className="p-0" variant="link" onClick={() => setState({ openReviewDataModal: true })}>
+              Review Data
+            </Button>
           </div>
         )}
         {!Object.keys(seerData).length && inputType === "seer" && (
@@ -396,18 +409,13 @@ export default function AnalysisForm({ id }) {
             <Form.Group className="mb-4" controlId="year">
               <Form.Label className="required fw-bold">Distribution</Form.Label>
               <Form.Select required {...register("distribution", { required: true })}>
-                {[
-                  { label: "Lognormal", value: "lnorm" },
-                  { label: "Loglogistic", value: "llogis" },
-                  { label: "Weibull", value: "weibull" },
-                  { label: "Gompertz", value: "gompertz" },
-                  { label: "Semi-Parametric", value: "semi-parametric" },
-                ].map((e) => (
+                {DISTRIBUTION_OPTIONS.map((e) => (
                   <option key={e.value} value={e.value}>
                     {e.label}
                   </option>
                 ))}
               </Form.Select>
+              <ModelFormula estCure={estCure} distribution={distribution} />
             </Form.Group>
 
             <h5>Computation Specifications</h5>
@@ -483,77 +491,130 @@ export default function AnalysisForm({ id }) {
 
             <h5>Analysis Variables</h5>
             {fields.length ? (
-              fields.map(({ label }, fieldIndex) => (
-                <Form.Group key={label} controlId={label} className="mb-4">
-                  <Form.Label className="fw-bold">{label}</Form.Label>
-                  <Form.Check
-                    {...register(`covariates.${fieldIndex}.type.categorical`, {})}
-                    label={"Categorical"}
-                    id={`${label}.categorical`}
-                    name={`${label}.categorical`}
-                    type="checkbox"
-                    disabled={true}
-                  />
-                  <Form.Check
-                    {...register(`covariates.${fieldIndex}.type.continuous`, {})}
-                    onChange={(e) => {
-                      handleCheck(e, `covariates.${fieldIndex}.type.continuous`);
-                    }}
-                    label={"Continuous"}
-                    id={`${label}.continuous`}
-                    name={`${label}.continuous`}
-                    type="checkbox"
-                  />
-                  <Form.Check
-                    {...register(`covariates.${fieldIndex}.type.by`, {
-                      disabled: watch(`covariates.${fieldIndex}.type.continuous`),
-                    })}
-                    onChange={(e) => {
-                      handleCheck(e, `covariates.${fieldIndex}.type.by`);
-                    }}
-                    label={"Stratum"}
-                    id={`${label}.by`}
-                    name={`${label}.by`}
-                    type="checkbox"
-                  />
-                  <Form.Check
-                    {...register(`covariates.${fieldIndex}.type.mu`, {
-                      disabled: watch(`covariates.${fieldIndex}.type.by`),
-                    })}
-                    onChange={(e) => {
-                      handleCheck(e, `covariates.${fieldIndex}.type.mu`);
-                    }}
-                    label={"Mu"}
-                    id={`${label}.mu`}
-                    name={`${label}.mu`}
-                    type="checkbox"
-                  />
-                  <Form.Check
-                    {...register(`covariates.${fieldIndex}.type.sigma`, {
-                      disabled: watch(`covariates.${fieldIndex}.type.by`),
-                    })}
-                    onChange={(e) => {
-                      handleCheck(e, `covariates.${fieldIndex}.type.sigma`);
-                    }}
-                    label={"Sigma"}
-                    id={`${label}.sigma`}
-                    name={`${label}.sigma`}
-                    type="checkbox"
-                  />
-                  <Form.Check
-                    {...register(`covariates.${fieldIndex}.type.cure`, {
-                      disabled: watch(`covariates.${fieldIndex}.type.by`),
-                    })}
-                    onChange={(e) => {
-                      handleCheck(e, `covariates.${fieldIndex}.type.cure`);
-                    }}
-                    label={"Cure"}
-                    id={`${label}.cure`}
-                    name={`${label}.cure`}
-                    type="checkbox"
-                  />
-                </Form.Group>
-              ))
+              fields.map(({ label, name }, fieldIndex) => {
+                const factors = seerData.seerStatDictionary?.find((e) => e.name === name)?.factors ?? [];
+                return (
+                  <Form.Group key={label} controlId={label} className="mb-4">
+                    <div className="d-flex align-items-center gap-2">
+                      <Form.Label className="fw-bold mb-0">{label}</Form.Label>
+                      {factors.length > 0 && (
+                        <OverlayTrigger
+                          trigger="click"
+                          rootClose
+                          placement="right"
+                          overlay={
+                            <Popover>
+                              <Popover.Header as="h3">Select {label}</Popover.Header>
+                              <Popover.Body>
+                                <div className="d-flex gap-2 mb-2">
+                                  <Button
+                                    variant="link"
+                                    size="sm"
+                                    className="p-0"
+                                    onClick={() =>
+                                      factors.forEach((f, oIndex) =>
+                                        setValue(`covariates.${fieldIndex}.options.${oIndex}.checked`, true)
+                                      )
+                                    }>
+                                    Select all
+                                  </Button>
+                                  <Button
+                                    variant="link"
+                                    size="sm"
+                                    className="p-0"
+                                    onClick={() =>
+                                      factors.forEach((f, oIndex) =>
+                                        setValue(`covariates.${fieldIndex}.options.${oIndex}.checked`, false)
+                                      )
+                                    }>
+                                    Clear
+                                  </Button>
+                                </div>
+                                {factors.map((f, oIndex) => (
+                                  <Form.Check
+                                    key={f.value}
+                                    {...register(`covariates.${fieldIndex}.options.${oIndex}.checked`)}
+                                    checked={!!watch(`covariates.${fieldIndex}.options.${oIndex}.checked`)}
+                                    onChange={(e) =>
+                                      setValue(`covariates.${fieldIndex}.options.${oIndex}.checked`, e.target.checked)
+                                    }
+                                    label={`${f.value} - ${String(f.label).replace(/"/g, "").trim()}`}
+                                    id={`${label}.option.${f.value}`}
+                                    type="checkbox"
+                                  />
+                                ))}
+                              </Popover.Body>
+                            </Popover>
+                          }>
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="p-0 d-flex align-items-center"
+                            aria-label={`Configure ${label} factors`}>
+                            <VscSettingsGear />
+                          </Button>
+                        </OverlayTrigger>
+                      )}
+                    </div>
+                    <Form.Check
+                      checked
+                      disabled
+                      readOnly
+                      label={"Categorical"}
+                      id={`${label}.categorical`}
+                      type="checkbox"
+                    />
+                    <Form.Check
+                      {...register(`covariates.${fieldIndex}.type.by`, {})}
+                      checked={!!watch(`covariates.${fieldIndex}.type.by`)}
+                      onChange={(e) => {
+                        handleCheck(e, `covariates.${fieldIndex}.type.by`);
+                      }}
+                      label={"Stratum"}
+                      id={`${label}.by`}
+                      name={`${label}.by`}
+                      type="checkbox"
+                    />
+
+                    <Form.Check
+                      {...register(`covariates.${fieldIndex}.type.mu`, {
+                        disabled: !!watch(`covariates.${fieldIndex}.type.by`),
+                      })}
+                      onChange={(e) => {
+                        handleCheck(e, `covariates.${fieldIndex}.type.mu`);
+                      }}
+                      label={"Mu"}
+                      id={`${label}.mu`}
+                      name={`${label}.mu`}
+                      type="checkbox"
+                    />
+                    <Form.Check
+                      {...register(`covariates.${fieldIndex}.type.sigma`, {
+                        disabled: !!watch(`covariates.${fieldIndex}.type.by`),
+                      })}
+                      onChange={(e) => {
+                        handleCheck(e, `covariates.${fieldIndex}.type.sigma`);
+                      }}
+                      label={"Sigma"}
+                      id={`${label}.sigma`}
+                      name={`${label}.sigma`}
+                      type="checkbox"
+                    />
+                    <Form.Check
+                      {...register(`covariates.${fieldIndex}.type.cure`, {
+                        disabled: !!watch(`covariates.${fieldIndex}.type.by`),
+                      })}
+                      onChange={(e) => {
+                        handleCheck(e, `covariates.${fieldIndex}.type.cure`);
+                      }}
+                      label={"Cure"}
+                      id={`${label}.cure`}
+                      name={`${label}.cure`}
+                      type="checkbox"
+                    />
+                  </Form.Group>
+                );
+              })
             ) : (
               <p className="text-info">No covariates in data</p>
             )}

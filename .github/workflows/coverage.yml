@@ -1,8 +1,6 @@
-name: Client coverage
+name: Test coverage
 
 on:
-  push:
-    branches: [master, dev]
   pull_request:
     branches: [master, dev]
   workflow_dispatch:
@@ -24,6 +22,11 @@ jobs:
     defaults:
       run:
         working-directory: client
+    env:
+      APP: Survival Stats Tools
+      PROGRAM: DCCPS
+      TZ: America/New_York
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -37,6 +40,12 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: client/package-lock.json
+
+      - name: Check dashboard publisher
+        working-directory: .
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
       - name: Check for Vitest
         id: suite
@@ -115,6 +124,16 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
           NODE
 
+      - name: Prepare dashboard measurement
+        if: steps.tests.outcome == 'success'
+        working-directory: .
+        env:
+          COVERAGE_PROGRAM: ${{ env.PROGRAM }}
+          COVERAGE_PROJECT: ${{ env.APP }}
+          COVERAGE_TIMEZONE: ${{ env.TZ }}
+          COVERAGE_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/scripts/coverage_sheets.py build client/coverage/coverage-summary.json client/coverage/dashboard-record.json
+
       - name: Upload coverage reports
         id: artifacts
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
@@ -130,6 +149,7 @@ jobs:
     needs: coverage
     if: >-
       ${{ !cancelled() && needs.coverage.outputs.report-ready == 'true' &&
+          (github.event_name != 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch) &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -150,3 +170,53 @@ jobs:
           file: coverage/cobertura-coverage.xml
           language: JavaScript
           label: code-coverage/vitest-client
+
+  publish-dashboard:
+    name: Publish coverage to dashboard Sheet
+    needs: coverage
+    if: >-
+      ${{ needs.coverage.result == 'success' && needs.coverage.outputs.report-ready == 'true' &&
+          vars.COVERAGE_SHEET_ID != '' && github.event_name != 'pull_request' &&
+          github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout publisher
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download local coverage measurement
+        uses: actions/download-artifact@v8
+        with:
+          name: client-coverage
+          path: coverage
+
+      - name: Validate dashboard configuration
+        env:
+          PROVIDER: ${{ vars.COVERAGE_WIF_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.COVERAGE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$PROVIDER" ] || [ -z "$SERVICE_ACCOUNT" ]; then
+            echo '::error::Set COVERAGE_WIF_PROVIDER and COVERAGE_SERVICE_ACCOUNT; see .github/coverage-dashboard.md'
+            exit 1
+          fi
+
+      - name: Authenticate with Workload Identity Federation
+        id: wif
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.COVERAGE_WIF_PROVIDER }}
+          service_account: ${{ vars.COVERAGE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/spreadsheets
+          create_credentials_file: false
+
+      - name: Append coverage measurement
+        env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
+          COVERAGE_SHEET_ID: ${{ vars.COVERAGE_SHEET_ID }}
+        run: python3 .github/scripts/coverage_sheets.py publish coverage/dashboard-record.json

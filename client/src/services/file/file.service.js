@@ -184,16 +184,61 @@ export async function parseSeerStatFiles(seerStatDictionaryFile, seerStatDataFil
     {
       period: ".",
     }[options["Missing character"]] || null;
+  // SEER*Stat data files may include the variable-name header row as the first line
+  // (per the dictionary's "Variable names included" flag). Skip it so the parsed
+  // records don't contain a duplicate of the header.
+  const variableNamesIncluded = String(options["Variable names included"]).toLowerCase() === "true";
 
   const { data } = parseCsv(dataFileContents, {
     headers: headers.map((h) => h.name),
     delimiter: fieldDelimiter,
     nullValue: missingCharacter,
+    skipLines: variableNamesIncluded ? 1 : 0,
   });
 
   return {
     headers,
     data,
+  };
+}
+
+/**
+ * Parse a SEER*Stat file selection (dictionary + data file) into a seerData object.
+ * Locates the `.dic` dictionary file and the data file (.txt/.csv/.tsv), parses both,
+ * and extracts cohort variables. Throws if either required file is missing.
+ */
+export async function buildSeerData(inputFile, exclude = ["Page type", "Interval", /^year/gi]) {
+  const files = Array.from(inputFile);
+  const dictionaryFile = files.find((file) => /.dic$/i.test(file.name));
+  const dataFile = files.find((file) => /(.txt|.csv|.tsv)$/i.test(file.name));
+
+  if (!dictionaryFile || !dataFile) {
+    throw new Error("Invalid SEER*STAT files selected.");
+  }
+
+  // parse SEER*Stat files to extract dictionary headers and data
+  const { headers, config } = await parseSeerStatDictionary(dictionaryFile);
+  const { data } = await parseSeerStatFiles(dictionaryFile, dataFile);
+
+  // get cohort variables by filtering unknown labels
+  const matchesExclude = (label) =>
+    exclude.some((item) => (item instanceof RegExp ? item.test(label) : item === label));
+  const cleanFactors = (e) => ({
+    ...e,
+    factors: e.factors.map((f) => ({ ...f, label: f.label.replace(/"/gi, "").trim() })),
+  });
+
+  const cohortVariables = headers.filter((e) => e.factors.length && !matchesExclude(e.label)).map(cleanFactors);
+  const excludedVariables = headers.filter((e) => e.factors.length && matchesExclude(e.label)).map(cleanFactors);
+
+  return {
+    dictionaryFile: dictionaryFile.name,
+    dataFile: dataFile.name,
+    seerStatDictionary: headers,
+    seerStatData: data,
+    cohortVariables,
+    excludedVariables,
+    config,
   };
 }
 

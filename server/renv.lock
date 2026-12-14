@@ -29,9 +29,9 @@
     },
     "JPSurv": {
       "Package": "JPSurv",
-      "Version": "3.0.18",
+      "Version": "3.1.0",
       "Source": "Local",
-      "Date": "2024-10-04",
+      "Date": "2026-12-04",
       "Title": "Joinpoint Model for Relative and Cause-Specific Survival",
       "Authors@R": "c(person(given=\"Angela\", family=\"Mariotto\", role=\"aut\"), person(given=\"Theresa\", family=\"Devasia\", role=\"aut\"), person(given=\"Yongwu\", family=\"Shao\", role=\"aut\"), person(given=\"Jun\", family=\"Luo\", role=\"ctb\"), person(given=\"Daniel\", family=\"Miller\", role=\"ctb\"), person(given=\"Fanni\", family=\"Zhang\", role=\"aut\"), person(given=\"Bill\", family=\"Wheeler\", role=\"cre\", email=\"wheelerb@imsweb.com\"))",
       "Description": "Contains functions for fitting a joinpoint proportional hazards model to relative survival or cause-specific survival data, including estimates of joinpoint years at which survival trends have changed and trend measures in the hazard and cumulative survival scale. See Yu et al.(2009) <doi:10.1111/j.1467-985X.2009.00580.x>.",
@@ -48,7 +48,7 @@
       "Author": "Angela Mariotto [aut], Theresa Devasia [aut], Yongwu Shao [aut], Jun Luo [ctb], Daniel Miller [ctb], Fanni Zhang [aut], Bill Wheeler [cre]",
       "Maintainer": "Bill Wheeler <wheelerb@imsweb.com>",
       "RemoteType": "local",
-      "RemoteUrl": "../r-packages/JPSurv_3.0.18.tar.gz"
+      "RemoteUrl": "../r-packages/JPSurv_3.1.0.tar.gz"
     },
     "MASS": {
       "Package": "MASS",

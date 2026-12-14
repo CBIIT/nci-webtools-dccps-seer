@@ -11,25 +11,23 @@ import { SidebarContainer, SidebarPanel, MainPanel } from "@/components/sidebar-
 import GroupDataForm from "./form";
 import { useStore } from "./store";
 import Main from "./main/main";
+import ReviewDataModal from "@/components/review-data-modal";
 
 export default function GroupPage() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const id = searchParams.get("id");
+  const setState = useStore((state) => state.setState);
   const openSidebar = useStore((state) => state.openSidebar);
   const toggleSidebar = useStore((state) => state.toggleSidebar);
   const storeId = useStore((state) => state.params.id);
-  const resetMain = useStore((state) => state.resetMain);
-
-  // Reset results panel when session id changes
-  useEffect(() => {
-    resetMain();
-  }, [id]);
+  const openReviewDataModal = useStore((state) => state.openReviewDataModal);
+  const seerData = useStore((state) => state.seerData);
 
   // Restore URL if session id is in store but not in URL
   useEffect(() => {
-    if (!id && storeId) router.push(`${pathname}?id=${storeId}`, { shallow: true });
+    if (!id && storeId) router.replace(`${pathname}?id=${storeId}`);
   }, [id, storeId, router, pathname]);
 
   return (
@@ -60,6 +58,14 @@ export default function GroupPage() {
           </MainPanel>
         </SidebarContainer>
       </Row>
+      <ReviewDataModal
+        show={openReviewDataModal}
+        onHide={() => setState({ openReviewDataModal: false })}
+        datasets={[
+          { label: "SEER*Stat", data: seerData.seerStatData, dictionary: seerData.seerStatDictionary },
+          { label: "CanSurv", data: seerData.canSurvData },
+        ].filter((d) => d.data)}
+      />
     </Container>
   );
 }
