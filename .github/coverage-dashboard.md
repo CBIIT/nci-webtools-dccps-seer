@@ -1,7 +1,7 @@
 # JPSurv coverage dashboard
 
 The [Run Tests workflow](workflows/coverage.yml) generates coverage with
-Vitest. On successful pushes and manual runs on `master`, its
+Vitest. On successful pushes to `master` and manual runs on `master` or `dev`, its
 **Publish coverage to dashboard Sheet** job calls the CBIIT shared publisher.
 JPSurv passes the covered and total executable-line counts from
 `client/coverage/coverage-summary.json` and the UTC time captured after the
@@ -25,16 +25,21 @@ The caller passes `DCCPS` as the `program` label and `Survival Stats Tools` as t
 
 ## Roll out and verify
 
-1. Land `.github/workflows/publish-coverage.yml` and its scripts on `main` in the
-   shared repo before merging the JPSurv caller. Keep the existing Actions
-   variables available to JPSurv.
-2. In JPSurv, open **Actions → Test coverage → Run workflow**, select `master`,
-   and check that the dashboard job succeeds. Publishing requires a successful
-   test report, a default-branch push or manual run, and `COVERAGE_SHEET_ID`.
-3. Find the run's row in the Sheet's `measurements` tab and compare the line
-   counts to the Actions run summary. The `monthly` tab should show the newest
-   measurement for `CBIIT/nci-webtools-dccps-seer` for that Eastern reporting
-   month. Data Studio reads the `monthly` tab.
+1. Update the Sheet's `monthly` formula and add `monthly_by_branch` using the
+   [shared setup guide](https://github.com/CBIIT/nci-webtools-github-actions/blob/main/.github/coverage-dashboard.md#jpsurv-branch-tracking).
+   The live dashboard uses `monthly` for JPSurv's `master` results. Use
+   `monthly_by_branch` to compare `master` and `dev`.
+2. Land the shared publisher on `main` and bring the caller change to JPSurv's
+   `master` and `dev` branches. Keep the existing Actions variables available.
+   If the Google WIF provider restricts branch refs, allow manual runs on
+   `refs/heads/dev` for JPSurv in its attribute condition.
+3. In JPSurv, open **Actions → Run Tests → Run workflow**. Run it on both
+   `master` and `dev` and check that the **Publish coverage to dashboard Sheet**
+   job succeeds for each. The job needs a successful test report and
+   `COVERAGE_SHEET_ID`.
+4. Compare each Actions summary with its row in `measurements`. For runs in the
+   same Eastern reporting month, check that `monthly_by_branch` shows both
+   branches and `monthly` shows JPSurv's `master` row.
 
 The [shared publisher guide](https://github.com/CBIIT/nci-webtools-github-actions/blob/main/.github/coverage-dashboard.md)
 covers Google IAM, the Sheet schema, and Data Studio. See [Client coverage](COVERAGE.md)

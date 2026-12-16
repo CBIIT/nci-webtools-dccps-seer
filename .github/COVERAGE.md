@@ -32,16 +32,18 @@ See the
 
 ## Data Studio dashboard
 
-After a successful default-branch push or manual run, JPSurv passes covered
-lines, total executable lines, and the measurement time to the CBIIT reusable
-publisher. The publisher uses Google Workload Identity Federation and appends the
-measurement to the dashboard Sheet. [Dashboard setup](coverage-dashboard.md)
-covers the repository variables, dashboard labels, and how to verify a row.
+After a successful push to `master` or a manual run on `master` or `dev`, JPSurv
+passes covered lines, total executable lines, and the measurement time to the
+CBIIT reusable publisher. The publisher uses Google Workload Identity Federation
+and appends the measurement to the dashboard Sheet. [Dashboard setup](coverage-dashboard.md)
+covers repository variables, branch reporting, and how to verify a row.
 
 ## Actions reports and local use
 
-Open the workflow run's summary to see statement, branch, function, and line
-coverage. Download the **client-coverage** artifact, extract it, and open
+Open the workflow run's summary to see test counts and failing test names,
+statement, branch, function, and line coverage, and the five files with the most
+uncovered lines. It also shows how many files have zero line coverage.
+Download the **client-coverage** artifact, extract it, and open
 `index.html` to browse coverage by file. The artifact also contains
 `coverage-summary.json`, `lcov.info`, and `cobertura-coverage.xml` and is retained
 for 14 days.
