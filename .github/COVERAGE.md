@@ -1,17 +1,16 @@
 # Client coverage
 
-The **Test coverage** workflow uploads Vitest coverage to GitHub's built-in
+The **Run Tests** workflow uploads Vitest coverage to GitHub's built-in
 **Code Quality** coverage view using `actions/upload-code-coverage@v1`, following
 [GitHub's manual setup guide](https://docs.github.com/en/code-security/how-tos/maintain-quality-code/set-up-code-coverage).
-It runs on pushes to `master` and pull requests to `dev` and `master`. It can
-also be started from the Actions tab once the workflow is on the default branch.
+It runs on pushes to `master` and pull requests targeting `dev` or `master`.
+It can also be started from the Actions tab.
 
 ## GitHub setup and coverage uploads
 
 A repository or organization administrator must enable **Code Quality** for this
 repository. GitHub documents this feature for GitHub Team and Enterprise Cloud.
-The Code Quality upload uses the automatic `GITHUB_TOKEN`; no separate coverage service or
-secret is required.
+The Code Quality upload uses the automatic `GITHUB_TOKEN`.
 
 Vitest produces `client/coverage/cobertura-coverage.xml`. The workflow adjusts its
 source paths to repository-relative paths such as `client/src/app/page.jsx`, then
@@ -26,37 +25,25 @@ Fork PRs still run tests and save artifacts, but skip the Code Quality upload,
 as required by the upload action's permission model.
 
 GitHub uses **the default branch (`master`)** for repository coverage and the PR
-comparison baseline. For repository-wide coverage, merge the workflow and suite
-into `master` and let the push run upload the baseline. PRs can upload their own
-coverage before then, but a default-branch comparison needs the `master` report.
-
-Manual runs on a non-default branch such as `dev` generate reports but skip both
-the Code Quality and dashboard uploads. PR runs provide the PR context required
-by Code Quality. See the
+comparison baseline. Manual runs on other branches produce test results and
+downloadable reports. Same-repository pull requests also upload to Code Quality.
+See the
 [upload action's event handling](https://github.com/actions/upload-code-coverage#event-handling).
 
 ## Data Studio dashboard
 
-The workflow can also publish successful default-branch coverage measurements
-to a private Google Sheet for a multi-repository Data Studio dashboard. See
-[Dashboard setup](coverage-dashboard.md) for the monthly history schema, Sheet
-configuration, and reporting calculations.
-
-Google authentication uses **Workload Identity Federation (WIF) only**. Configure
-the Actions variables `COVERAGE_SHEET_ID`, `COVERAGE_WIF_PROVIDER`, and
-`COVERAGE_SERVICE_ACCOUNT`. Grant the authorized GitHub identity
-`roles/iam.workloadIdentityUser` on the service account and share the Sheet with
-the service account as **Editor**. No JSON key or auth-method selector is required.
-
-The coverage job's `PROGRAM` and `APP` environment values are dashboard grouping
-labels, currently `DCCPS` and `Survival Stats Tools`. They are not Google Cloud project
-identifiers. Publishing stays disabled until `COVERAGE_SHEET_ID` is configured;
-PR and non-default-branch runs do not update the dashboard.
+After a successful push to `master` or a manual run on `master` or `dev`, JPSurv
+passes covered lines, total executable lines, and the measurement time to the
+CBIIT reusable publisher. The publisher uses Google Workload Identity Federation
+and appends the measurement to the dashboard Sheet. [Dashboard setup](coverage-dashboard.md)
+covers repository variables, branch reporting, and how to verify a row.
 
 ## Actions reports and local use
 
-Open the workflow run's summary to see statement, branch, function, and line
-coverage. Download the **client-coverage** artifact, extract it, and open
+Open the workflow run's summary to see test counts and failing test names,
+statement, branch, function, and line coverage, and the five files with the most
+uncovered lines. It also shows how many files have zero line coverage.
+Download the **client-coverage** artifact, extract it, and open
 `index.html` to browse coverage by file. The artifact also contains
 `coverage-summary.json`, `lcov.info`, and `cobertura-coverage.xml` and is retained
 for 14 days.
@@ -67,12 +54,11 @@ declarations are also excluded. There is no minimum coverage threshold yet, but
 test failures still fail the job. Reports are published even when tests fail,
 provided Vitest can generate them.
 
-This suite covers file-input behavior and sidebar layout/toggling on `master`.
-The additional suites on `dev` target features and behavior changes not yet on
-`master`; port those with their corresponding application changes.
+The workflow tests the checked-out revision and skips the test steps on branches
+without Vitest in `client/package.json`.
 
-Branches without Vitest in `client/package.json` explicitly report a skip; they do not install
-dependencies or run tests. The workflow always tests the checked-out revision.
+The baseline suite on `master` covers file input and sidebar layout and toggling.
+Additional tests on `dev` may depend on app changes on that branch.
 
 Run the suite locally with `npm test -- --run` from `client`.
 

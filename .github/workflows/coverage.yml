@@ -1,4 +1,4 @@
-name: Test coverage
+name: Run Tests
 
 on:
   push:
@@ -15,18 +15,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  coverage:
-    name: Vitest coverage
+  test:
+    name: Run Vitest tests with coverage
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       report-ready: ${{ steps.report.outcome == 'success' && steps.artifacts.outcome == 'success' }}
+      covered-lines: ${{ steps.summary.outputs.covered-lines }}
+      total-lines: ${{ steps.summary.outputs.total-lines }}
+      measured-at: ${{ steps.summary.outputs.measured-at }}
     defaults:
       run:
         working-directory: client
     env:
-      APP: Survival Stats Tools
-      PROGRAM: DCCPS
       TZ: America/New_York
 
     steps:
@@ -43,12 +44,6 @@ jobs:
           cache: npm
           cache-dependency-path: client/package-lock.json
 
-      - name: Check dashboard publisher
-        working-directory: .
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
-
       - name: Check for Vitest
         id: suite
         run: |
@@ -59,7 +54,7 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `configured=${configured}\n`);
           if (!configured) {
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-              '## Client coverage\n\nSkipped: this branch does not yet contain the Vitest suite. Coverage runs on dev and will run here once the suite is merged.\n');
+              '## Client coverage\n\nSkipped: this branch does not contain the Vitest suite.\n');
           }
           NODE
 
@@ -72,6 +67,8 @@ jobs:
         if: steps.suite.outputs.configured == 'true'
         run: |
           ./node_modules/.bin/vitest run --coverage.enabled \
+            --reporter=default --reporter=github-actions --reporter=json \
+            --outputFile.json="$RUNNER_TEMP/vitest-results.json" \
             --coverage.provider=v8 \
             --coverage.include='src/**/*.{js,jsx,ts,tsx}' \
             --coverage.exclude='src/**/*.d.ts' \
@@ -82,6 +79,11 @@ jobs:
             --coverage.reporter=cobertura \
             --coverage.reportsDirectory=coverage \
             --coverage.reportOnFailure
+
+      - name: Capture measurement time
+        id: measurement
+        if: steps.tests.outcome == 'success'
+        run: date -u '+measured_at=%Y-%m-%dT%H:%M:%SZ' >> "$GITHUB_OUTPUT"
 
       - name: Prepare Cobertura report for GitHub
         id: report
@@ -104,37 +106,90 @@ jobs:
           PY
 
       - name: Summarize coverage
+        id: summary
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         env:
           TEST_OUTCOME: ${{ steps.tests.outcome }}
+          MEASURED_AT: ${{ steps.measurement.outputs.measured_at }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
+          const path = require('node:path');
           const report = 'coverage/coverage-summary.json';
+          const testReport = path.join(process.env.RUNNER_TEMP, 'vitest-results.json');
           const lines = ['## Client coverage', '', `Test result: **${process.env.TEST_OUTCOME}**`, ''];
+
+          function inlineCode(value) {
+            const escaped = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+            return `<code>${escaped.replace(/\s+/g, ' ').trim()}</code>`;
+          }
+
+          if (process.env.TEST_OUTCOME === 'failure' && fs.existsSync(testReport)) {
+            const { testResults } = JSON.parse(fs.readFileSync(testReport, 'utf8'));
+            const failures = [];
+            for (const file of testResults) {
+              const failedTests = file.assertionResults.filter(test => test.status === 'failed');
+              const filename = inlineCode(path.relative(process.cwd(), file.name));
+              for (const test of failedTests) {
+                failures.push(`- ${filename} — ${inlineCode(test.fullName)}`);
+              }
+              if (file.status === 'failed' && failedTests.length === 0) {
+                failures.push(`- ${filename} — test file failed (see logs)`);
+              }
+            }
+            if (failures.length > 0) {
+              lines.push('### Test failures', '', ...failures.slice(0, 10));
+              if (failures.length > 10) {
+                lines.push('', `See the test logs for ${failures.length - 10} more failures.`);
+              }
+              lines.push('');
+            }
+          }
+
           if (fs.existsSync(report)) {
-            const { total } = JSON.parse(fs.readFileSync(report, 'utf8'));
+            const { total, ...files } = JSON.parse(fs.readFileSync(report, 'utf8'));
+            lines.push('### Coverage totals', '');
             for (const metric of ['statements', 'branches', 'functions', 'lines']) {
               const { pct, covered, total: count } = total[metric];
               lines.push(`- **${metric}:** ${pct}% (${covered}/${count})`);
             }
+
+            const executableFiles = Object.entries(files).filter(([, file]) => file.lines.total > 0);
+            const uncoveredFileCount = executableFiles.filter(([, file]) => file.lines.covered === 0).length;
+            if (executableFiles.length > 0) {
+              lines.push('', `${uncoveredFileCount} of ${executableFiles.length} files with executable lines have zero line coverage.`);
+            }
+            const largestGaps = executableFiles
+              .map(([file, { lines }]) => ({ file, uncovered: lines.total - lines.covered, total: lines.total }))
+              .filter(entry => entry.uncovered > 0)
+              .sort((left, right) => right.uncovered - left.uncovered || left.file.localeCompare(right.file))
+              .slice(0, 5);
+            if (largestGaps.length > 0) {
+              lines.push('', '### Files with the most uncovered lines', '');
+              for (const { file, uncovered, total } of largestGaps) {
+                lines.push(`- ${inlineCode(path.relative(process.cwd(), file))} — ${uncovered} of ${total} lines uncovered`);
+              }
+            }
             lines.push('', 'Download the **client-coverage** artifact and open **index.html** for the per-file report.');
+            if (process.env.TEST_OUTCOME === 'success') {
+              const { covered, total: executable } = total.lines;
+              if (!Number.isSafeInteger(covered) || !Number.isSafeInteger(executable) ||
+                  covered < 0 || executable <= 0 || covered > executable) {
+                throw new Error('Invalid executable-line counts in the Vitest summary.');
+              }
+              const outputs = [
+                `covered-lines=${covered}`,
+                `total-lines=${executable}`,
+                `measured-at=${process.env.MEASURED_AT}`,
+              ];
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, outputs.join('\n') + '\n');
+            }
           } else {
             lines.push('No coverage report was generated. Check the test logs for errors.');
             process.exitCode = 1;
           }
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
           NODE
-
-      - name: Prepare dashboard measurement
-        if: steps.tests.outcome == 'success'
-        working-directory: .
-        env:
-          COVERAGE_PROGRAM: ${{ env.PROGRAM }}
-          COVERAGE_PROJECT: ${{ env.APP }}
-          COVERAGE_TIMEZONE: ${{ env.TZ }}
-          COVERAGE_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 .github/scripts/coverage_sheets.py build client/coverage/coverage-summary.json client/coverage/dashboard-record.json
 
       - name: Upload coverage reports
         id: artifacts
@@ -148,9 +203,9 @@ jobs:
 
   upload-coverage:
     name: Upload coverage to Code Quality
-    needs: coverage
+    needs: test
     if: >-
-      ${{ !cancelled() && needs.coverage.outputs.report-ready == 'true' &&
+      ${{ !cancelled() && needs.test.outputs.report-ready == 'true' &&
           (github.event_name != 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch) &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
@@ -175,50 +230,20 @@ jobs:
 
   publish-dashboard:
     name: Publish coverage to dashboard Sheet
-    needs: coverage
+    needs: test
     if: >-
-      ${{ needs.coverage.result == 'success' && needs.coverage.outputs.report-ready == 'true' &&
-          vars.COVERAGE_SHEET_ID != '' && github.event_name != 'pull_request' &&
-          github.ref_name == github.event.repository.default_branch }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+      ${{ needs.test.result == 'success' && needs.test.outputs.measured-at != '' &&
+          vars.COVERAGE_SHEET_ID != '' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
+           (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')) }}
     permissions:
       contents: read
       id-token: write
-    steps:
-      - name: Checkout publisher
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Download local coverage measurement
-        uses: actions/download-artifact@v8
-        with:
-          name: client-coverage
-          path: coverage
-
-      - name: Validate dashboard configuration
-        env:
-          PROVIDER: ${{ vars.COVERAGE_WIF_PROVIDER }}
-          SERVICE_ACCOUNT: ${{ vars.COVERAGE_SERVICE_ACCOUNT }}
-        run: |
-          if [ -z "$PROVIDER" ] || [ -z "$SERVICE_ACCOUNT" ]; then
-            echo '::error::Set COVERAGE_WIF_PROVIDER and COVERAGE_SERVICE_ACCOUNT; see .github/coverage-dashboard.md'
-            exit 1
-          fi
-
-      - name: Authenticate with Workload Identity Federation
-        id: wif
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ vars.COVERAGE_WIF_PROVIDER }}
-          service_account: ${{ vars.COVERAGE_SERVICE_ACCOUNT }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/spreadsheets
-          create_credentials_file: false
-
-      - name: Append coverage measurement
-        env:
-          GOOGLE_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
-          COVERAGE_SHEET_ID: ${{ vars.COVERAGE_SHEET_ID }}
-        run: python3 .github/scripts/coverage_sheets.py publish coverage/dashboard-record.json
+    uses: CBIIT/nci-webtools-github-actions/.github/workflows/publish-coverage.yml@main
+    with:
+      covered-lines: ${{ needs.test.outputs.covered-lines }}
+      total-lines: ${{ needs.test.outputs.total-lines }}
+      measured-at: ${{ needs.test.outputs.measured-at }}
+      program: DCCPS
+      project: Survival Stats Tools
